@@ -22,7 +22,6 @@ const chart1Scale = document.getElementById("chart1Scale");
 const chart2Mode = document.getElementById("chart2Mode");
 const chart2Scale = document.getElementById("chart2Scale");
 
-// Modal de divergência
 const divModal = document.getElementById("divModal");
 const closeModalBtn = document.getElementById("closeModalBtn");
 const divForm = document.getElementById("divForm");
@@ -109,7 +108,7 @@ function handleFileUpload(event) {
     exportCsvBtn.disabled = false;
 
     document.getElementById("kpiSheets").textContent = workbook.SheetNames.length;
-    statusText.textContent = `Planilha importada: ${file.name} (${workbook.SheetNames.length} abas)`;
+    statusText.textContent = `${file.name} • ${workbook.SheetNames.length} abas carregadas`;
 
     const initialSheet = workbook.SheetNames.includes("EBF") ? "EBF" : workbook.SheetNames[0];
     sheetSelect.value = initialSheet;
@@ -148,7 +147,6 @@ function extractYearMonth(val) {
   }
 
   const str = String(val).trim();
-
   const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
   if (isoMatch) {
     const y = parseInt(isoMatch[1], 10);
@@ -240,11 +238,11 @@ function populateDateFilters(sheetName) {
   const rows = state.sheets[sheetName] || [];
   const years = [...new Set(rows.map((r) => r._ano))].sort();
 
-  yearFilter.innerHTML = `<option value="ALL">Todos os anos</option>`;
+  yearFilter.innerHTML = `<option value="ALL">Ano: Todos</option>`;
   years.forEach((y) => {
     const opt = document.createElement("option");
     opt.value = y;
-    opt.textContent = y === "SEM_DATA" ? "Sem data" : `Ano ${y}`;
+    opt.textContent = y === "SEM_DATA" ? "Ano: Sem data" : `Ano: ${y}`;
     yearFilter.appendChild(opt);
   });
 
@@ -257,11 +255,11 @@ function populateMonthFilter(sheetName, selectedYear) {
   );
   const months = [...new Set(rows.map((r) => r._ym))].sort();
 
-  monthFilter.innerHTML = `<option value="ALL">Todos os meses</option>`;
+  monthFilter.innerHTML = `<option value="ALL">Mês: Todos</option>`;
   months.forEach((ym) => {
     const opt = document.createElement("option");
     opt.value = ym;
-    opt.textContent = ym === "SEM_DATA" ? "Sem data" : formatMonthLabel(ym);
+    opt.textContent = ym === "SEM_DATA" ? "Mês: Sem data" : `Mês: ${formatMonthLabel(ym)}`;
     monthFilter.appendChild(opt);
   });
 }
@@ -397,7 +395,7 @@ function buildChartConfig(mode, rows, totalCol) {
   const isDoughnut = mode === "category_doughnut";
 
   return {
-    title: grpCol ? `Distribuição — ${grpCol} / Divergências` : "Distribuição por Divergências",
+    title: grpCol ? `Distribuição — ${grpCol}` : "Distribuição por Divergências",
     type: isDoughnut ? "doughnut" : "bar",
     horizontal: false,
     labels: top.map((x) => x[0]),
@@ -409,7 +407,7 @@ function renderChartByMode(canvasId, mode, scaleMode, titleId, rows, totalCol, s
   const cfg = buildChartConfig(mode, rows, totalCol);
   const realValues = cfg.values;
   const visualValues = applyVisualScale(realValues, scaleMode);
-  const suffix = scaleMode === "cap_p90" ? " (pico ajustado)" : "";
+  const suffix = scaleMode === "cap_p90" ? " • Escala ajustada" : "";
 
   document.getElementById(titleId).textContent = cfg.title + suffix;
 
@@ -418,8 +416,8 @@ function renderChartByMode(canvasId, mode, scaleMode, titleId, rows, totalCol, s
   }
 
   const palette = [
-    "#38bdf8", "#22c55e", "#f59e0b", "#a855f7",
-    "#ec4899", "#14b8a6", "#f97316", "#64748b"
+    "#38bdf8", "#10b981", "#f59e0b", "#818cf8",
+    "#ec4899", "#14b8a6", "#fb7185", "#64748b"
   ];
 
   const ctx = document.getElementById(canvasId);
@@ -432,11 +430,13 @@ function renderChartByMode(canvasId, mode, scaleMode, titleId, rows, totalCol, s
       datasets: [{
         label: cfg.title,
         data: visualValues,
-        backgroundColor: isDoughnut ? palette : "#38bdf8",
-        borderColor: cfg.type === "line" ? "#38bdf8" : "#0f172a",
-        borderWidth: cfg.type === "line" ? 2.5 : isDoughnut ? 0 : 1,
+        backgroundColor: isDoughnut ? palette : "rgba(56, 189, 248, 0.85)",
+        borderColor: cfg.type === "line" ? "#38bdf8" : "#11192b",
+        borderWidth: cfg.type === "line" ? 2.5 : isDoughnut ? 1.5 : 0,
         borderRadius: cfg.type === "bar" ? 6 : 0,
-        tension: 0.25,
+        pointRadius: cfg.type === "line" ? 3.5 : 0,
+        pointBackgroundColor: "#38bdf8",
+        tension: 0.3,
         fill: false
       }]
     },
@@ -448,9 +448,14 @@ function renderChartByMode(canvasId, mode, scaleMode, titleId, rows, totalCol, s
         legend: {
           display: isDoughnut,
           position: "right",
-          labels: { color: "#f1f5f9", boxWidth: 12, font: { size: 11 } }
+          labels: { color: "#e2e8f0", boxWidth: 11, padding: 10, font: { size: 11 } }
         },
         tooltip: {
+          backgroundColor: "#0c1322",
+          titleColor: "#f8fafc",
+          bodyColor: "#cbd5e1",
+          borderColor: "rgba(148, 163, 184, 0.25)",
+          borderWidth: 1,
           callbacks: {
             label: (context) => {
               const actual = realValues[context.dataIndex] ?? 0;
@@ -459,7 +464,7 @@ function renderChartByMode(canvasId, mode, scaleMode, titleId, rows, totalCol, s
                 ? formatBRL(actual)
                 : actual.toLocaleString("pt-BR");
               return wasCapped
-                ? `Valor real: ${formatted} (teto visual aplicado)`
+                ? `Valor real: ${formatted} (pico ajustado)`
                 : `${context.dataset.label}: ${formatted}`;
             }
           }
@@ -470,17 +475,17 @@ function renderChartByMode(canvasId, mode, scaleMode, titleId, rows, totalCol, s
         : {
             x: {
               ticks: {
-                color: cfg.horizontal ? "#94a3b8" : "#f1f5f9",
-                font: { size: 10 },
-                maxRotation: 35,
+                color: cfg.horizontal ? "#94a3b8" : "#e2e8f0",
+                font: { size: 10.5 },
+                maxRotation: 30,
                 minRotation: 0
               },
-              grid: { color: cfg.horizontal ? "#26334d" : "transparent" }
+              grid: { color: cfg.horizontal ? "rgba(148, 163, 184, 0.1)" : "transparent" }
             },
             y: {
               ticks: {
-                color: cfg.horizontal ? "#f1f5f9" : "#94a3b8",
-                font: { size: 10 },
+                color: cfg.horizontal ? "#e2e8f0" : "#94a3b8",
+                font: { size: 10.5 },
                 callback: (v) => {
                   if (cfg.horizontal || !totalCol) return v;
                   if (v >= 1e6) return `R$ ${(v / 1e6).toFixed(1)}M`;
@@ -488,7 +493,7 @@ function renderChartByMode(canvasId, mode, scaleMode, titleId, rows, totalCol, s
                   return `R$ ${v}`;
                 }
               },
-              grid: { color: cfg.horizontal ? "transparent" : "#26334d" }
+              grid: { color: cfg.horizontal ? "transparent" : "rgba(148, 163, 184, 0.1)" }
             }
           }
     }
@@ -501,7 +506,7 @@ function renderTable(rows) {
 
   if (!rows.length) {
     note.textContent = "";
-    container.innerHTML = `<div class="empty-state">Nenhum registo encontrado com os filtros aplicados.</div>`;
+    container.innerHTML = `<div class="empty-state"><p>Nenhum registo encontrado.</p><span>Tenta alterar os filtros ativos.</span></div>`;
     return;
   }
 
@@ -509,12 +514,12 @@ function renderTable(rows) {
   const slice = rows.slice(0, limit);
   note.textContent =
     rows.length > limit
-      ? `(a mostrar ${limit} de ${rows.length} linhas)`
-      : `(${rows.length} linhas)`;
+      ? `${limit} de ${rows.length} linhas`
+      : `${rows.length} linhas`;
 
   const headers = Object.keys(slice[0]).filter((k) => !k.startsWith("_"));
 
-  let html = "<table><thead><tr><th>Ação / Divergência</th>";
+  let html = "<table><thead><tr><th>Divergência / Ação</th>";
   headers.forEach((h) => {
     html += `<th>${escapeHtml(h)}</th>`;
   });
@@ -594,18 +599,4 @@ function handleSaveDiv(e) {
   const row = findRowById(state.editingRowId);
   if (!row) return;
 
-  const chosenType =
-    divTypeSelect.value === "OUTRA"
-      ? normalizeText(customDivInput.value)
-      : normalizeText(divTypeSelect.value);
-
-  if (!chosenType) {
-    customDivInput.focus();
-    return;
-  }
-
-  row._manualDiv = chosenType;
-  row._manualObs = divObsInput.value.trim();
-
-  closeDivModal();
-  renderDashboard();
+  const chose
