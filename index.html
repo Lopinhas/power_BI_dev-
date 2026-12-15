@@ -3,157 +3,200 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Controle de Recebimento — Painel BI Web</title>
+  <title>Controle de Recebimento — BI Suite</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="title-group">
-      <h1>Controle de Recebimento — Dashboard Automático</h1>
-      <p id="statusText">Clica em "Importar Planilha (.xlsx)" para carregar todas as abas.</p>
-    </div>
-
-    <div class="toolbar">
-      <label for="fileInput" class="btn btn-primary">Importar Planilha (.xlsx)</label>
-      <input type="file" id="fileInput" class="sr-file-input" accept=".xlsx,.xls,.csv" />
-
-      <select id="sheetSelect" disabled title="Selecionar aba">
-        <option value="">Aguardando ficheiro...</option>
-      </select>
-
-      <select id="yearFilter" disabled title="Filtrar por ano">
-        <option value="ALL">Todos os anos</option>
-      </select>
-
-      <select id="monthFilter" disabled title="Filtrar por mês">
-        <option value="ALL">Todos os meses</option>
-      </select>
-
-      <button id="exportCsvBtn" class="btn btn-secondary" disabled>Exportar CSV</button>
-    </div>
-  </header>
-
-  <main>
-    <section class="kpi-grid">
-      <article class="kpi-card">
-        <span class="kpi-label">Total de Abas</span>
-        <strong class="kpi-value" id="kpiSheets">0</strong>
-      </article>
-      <article class="kpi-card">
-        <span class="kpi-label">Registos Filtrados</span>
-        <strong class="kpi-value" id="kpiRows">0</strong>
-      </article>
-      <article class="kpi-card">
-        <span class="kpi-label">Valor Total (Filtro Atual)</span>
-        <strong class="kpi-value accent-green" id="kpiTotal">R$ 0,00</strong>
-      </article>
-      <article class="kpi-card">
-        <span class="kpi-label">Alertas / Divergências</span>
-        <strong class="kpi-value accent-amber" id="kpiAlerts">0</strong>
-      </article>
-    </section>
-
-    <section class="charts-grid">
-      <article class="panel">
-        <div class="chart-header">
-          <h2 id="chart1Title">Gráfico 1</h2>
-          <div class="chart-controls">
-            <select id="chart1Mode" class="mini-select" title="Tipo do Gráfico 1">
-              <option value="month_bar" selected>Mês — Colunas</option>
-              <option value="month_line">Mês — Linha</option>
-              <option value="supplier_bar">Top Fornecedores (Valor)</option>
-              <option value="category_doughnut">Distribuição — Rosca</option>
-              <option value="category_bar">Distribuição — Barras</option>
-            </select>
-            <select id="chart1Scale" class="mini-select" title="Escala do Gráfico 1">
-              <option value="normal" selected>Escala normal</option>
-              <option value="cap_p90">Ajustar picos extremos</option>
-            </select>
-          </div>
-        </div>
-        <div class="canvas-holder">
-          <canvas id="chart1"></canvas>
-        </div>
-      </article>
-
-      <article class="panel">
-        <div class="chart-header">
-          <h2 id="chart2Title">Gráfico 2</h2>
-          <div class="chart-controls">
-            <select id="chart2Mode" class="mini-select" title="Tipo do Gráfico 2">
-              <option value="category_doughnut" selected>Distribuição — Rosca</option>
-              <option value="category_bar">Distribuição — Barras</option>
-              <option value="month_bar">Mês — Colunas</option>
-              <option value="month_line">Mês — Linha</option>
-              <option value="supplier_bar">Top Fornecedores (Valor)</option>
-            </select>
-            <select id="chart2Scale" class="mini-select" title="Escala do Gráfico 2">
-              <option value="normal" selected>Escala normal</option>
-              <option value="cap_p90">Ajustar picos extremos</option>
-            </select>
-          </div>
-        </div>
-        <div class="canvas-holder">
-          <canvas id="chart2"></canvas>
-        </div>
-      </article>
-    </section>
-
-    <section class="panel table-panel">
-      <div class="table-toolbar">
-        <h2>Registos da Aba Selecionada <small id="tableCountNote"></small></h2>
-        <div class="table-controls">
-          <label class="checkbox-label">
-            <input type="checkbox" id="onlyAlertsCheck" disabled />
-            Apenas linhas com divergência/alerta
-          </label>
-          <input type="text" id="searchInput" placeholder="Buscar fornecedor, código, NF, descrição..." disabled />
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-block">
+        <div class="brand-badge" aria-hidden="true">BI</div>
+        <div>
+          <h1>Controle de Recebimento</h1>
+          <p id="statusText">Importa o ficheiro .xlsx para carregar todas as abas automaticamente.</p>
         </div>
       </div>
 
-      <div class="table-wrapper" id="tableContainer">
-        <div class="empty-state">
-          Nenhuma planilha carregada. Clica em <strong>Importar Planilha (.xlsx)</strong> para começar.
-        </div>
-      </div>
-    </section>
-  </main>
+      <div class="controls-bar">
+        <label for="fileInput" class="btn btn-primary">
+          <span>+ Importar Planilha</span>
+        </label>
+        <input type="file" id="fileInput" class="sr-file-input" accept=".xlsx,.xls,.csv" />
 
-  <!-- Modal para lançar nova divergência na linha selecionada -->
+        <div class="select-group">
+          <select id="sheetSelect" disabled title="Selecionar aba">
+            <option value="">Aba: —</option>
+          </select>
+
+          <select id="yearFilter" disabled title="Filtrar por ano">
+            <option value="ALL">Ano: Todos</option>
+          </select>
+
+          <select id="monthFilter" disabled title="Filtrar por mês">
+            <option value="ALL">Mês: Todos</option>
+          </select>
+        </div>
+
+        <button id="exportCsvBtn" class="btn btn-ghost" disabled>Exportar CSV</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="kpi-grid" aria-label="Indicadores principais">
+        <article class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Abas Carregadas</span>
+            <span class="kpi-dot dot-sky"></span>
+          </div>
+          <strong class="kpi-value" id="kpiSheets">0</strong>
+          <span class="kpi-sub">Estrutura detetada na planilha</span>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Registos Filtrados</span>
+            <span class="kpi-dot dot-indigo"></span>
+          </div>
+          <strong class="kpi-value" id="kpiRows">0</strong>
+          <span class="kpi-sub">Linhas no filtro atual</span>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Valor Total</span>
+            <span class="kpi-dot dot-emerald"></span>
+          </div>
+          <strong class="kpi-value value-emerald" id="kpiTotal">R$ 0,00</strong>
+          <span class="kpi-sub">Soma das colunas de valor</span>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Alertas e Divergências</span>
+            <span class="kpi-dot dot-amber"></span>
+          </div>
+          <strong class="kpi-value value-amber" id="kpiAlerts">0</strong>
+          <span class="kpi-sub">Auditoria automática + lançadas</span>
+        </article>
+      </section>
+
+      <section class="charts-grid">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 id="chart1Title">Análise Mensal</h2>
+              <p class="card-subtitle">Evolução separada por mês</p>
+            </div>
+            <div class="card-actions">
+              <select id="chart1Mode" class="select-sm" title="Modelo do Gráfico 1">
+                <option value="month_bar" selected>Mês — Colunas</option>
+                <option value="month_line">Mês — Linha</option>
+                <option value="supplier_bar">Top Fornecedores</option>
+                <option value="category_doughnut">Distribuição — Rosca</option>
+                <option value="category_bar">Distribuição — Barras</option>
+              </select>
+              <select id="chart1Scale" class="select-sm" title="Escala do Gráfico 1">
+                <option value="normal" selected>Escala normal</option>
+                <option value="cap_p90">Ajustar picos</option>
+              </select>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="chart1"></canvas>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 id="chart2Title">Distribuição Operacional</h2>
+              <p class="card-subtitle">Conferência, status ou divergências</p>
+            </div>
+            <div class="card-actions">
+              <select id="chart2Mode" class="select-sm" title="Modelo do Gráfico 2">
+                <option value="category_doughnut" selected>Distribuição — Rosca</option>
+                <option value="category_bar">Distribuição — Barras</option>
+                <option value="month_bar">Mês — Colunas</option>
+                <option value="month_line">Mês — Linha</option>
+                <option value="supplier_bar">Top Fornecedores</option>
+              </select>
+              <select id="chart2Scale" class="select-sm" title="Escala do Gráfico 2">
+                <option value="normal" selected>Escala normal</option>
+                <option value="cap_p90">Ajustar picos</option>
+              </select>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="chart2"></canvas>
+          </div>
+        </article>
+      </section>
+
+      <section class="card table-card">
+        <div class="card-head table-head">
+          <div>
+            <h2>Registos da Aba Selecionada <span id="tableCountNote" class="count-pill"></span></h2>
+            <p class="card-subtitle">Regista divergências diretamente em qualquer linha</p>
+          </div>
+
+          <div class="table-filters">
+            <label class="toggle-chip">
+              <input type="checkbox" id="onlyAlertsCheck" disabled />
+              <span>Apenas divergências/alertas</span>
+            </label>
+            <input type="text" id="searchInput" class="search-input" placeholder="Pesquisar NF, código, fornecedor, produto..." disabled />
+          </div>
+        </div>
+
+        <div class="table-scroll" id="tableContainer">
+          <div class="empty-state">
+            <p>Nenhuma planilha carregada ainda.</p>
+            <span>Clica em <strong>+ Importar Planilha</strong> para visualizar os dados e os gráficos.</span>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal de Divergência -->
   <div id="divModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="divModalTitle">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3 id="divModalTitle">Registar Divergência</h3>
-        <button type="button" id="closeModalBtn" class="icon-btn" title="Fechar">&times;</button>
+    <div class="modal-box">
+      <div class="modal-top">
+        <div>
+          <h3 id="divModalTitle">Registar Divergência</h3>
+          <p id="divModalContext" class="modal-sub"></p>
+        </div>
+        <button type="button" id="closeModalBtn" class="close-btn" aria-label="Fechar">&times;</button>
       </div>
 
-      <p id="divModalContext" class="modal-context"></p>
-
-      <form id="divForm">
-        <label class="field-label" for="divTypeSelect">Tipo de Divergência</label>
-        <select id="divTypeSelect" class="field-input">
+      <form id="divForm" class="modal-form">
+        <label for="divTypeSelect">Tipo de Divergência</label>
+        <select id="divTypeSelect" class="modal-control">
           <option value="MARGEM DE PREÇO">MARGEM DE PREÇO</option>
           <option value="PEDIDO DE COMPRA">PEDIDO DE COMPRA</option>
           <option value="SEM PEDIDO DE COMPRA">SEM PEDIDO DE COMPRA</option>
           <option value="AGUARDANDO PEDIDO ADICIONAL">AGUARDANDO PEDIDO ADICIONAL</option>
           <option value="VALOR UNITÁRIO">VALOR UNITÁRIO</option>
           <option value="QUANTIDADE DIVERGENTE">QUANTIDADE DIVERGENTE</option>
-          <option value="OUTRA">Outra (digitar manualmente)...</option>
+          <option value="OUTRA">Outra (escrever manualmente)...</option>
         </select>
 
         <div id="customDivBox" class="hidden">
-          <label class="field-label" for="customDivInput">Escreve o Tipo de Divergência</label>
-          <input type="text" id="customDivInput" class="field-input" placeholder="Ex.: NF EMITIDA ERRADA" />
+          <label for="customDivInput">Tipo Personalizado</label>
+          <input type="text" id="customDivInput" class="modal-control" placeholder="Ex.: NF EMITIDA EM OUTRO CNPJ" />
         </div>
 
-        <label class="field-label" for="divObsInput">Observação (opcional)</label>
-        <input type="text" id="divObsInput" class="field-input" placeholder="Ex.: Aguardando retorno do compras..." />
+        <label for="divObsInput">Observação (opcional)</label>
+        <input type="text" id="divObsInput" class="modal-control" placeholder="Detalhes para conferência ou compras..." />
 
-        <div class="modal-actions">
-          <button type="button" id="clearDivBtn" class="btn btn-secondary">Limpar Divergência</button>
-          <button type="submit" class="btn btn-primary">Guardar na Linha</button>
+        <div class="modal-footer">
+          <button type="button" id="clearDivBtn" class="btn btn-ghost">Limpar</button>
+          <button type="submit" class="btn btn-primary">Guardar Divergência</button>
         </div>
       </form>
     </div>
