@@ -1,6 +1,6 @@
 const state = {
-  sheets: {},          // { nomeAba: [ { ...colunas, _auditoria, _ano } ] }
-  bmpPrices: {},       // { codigo: vlUnit }
+  sheets: {},
+  bmpPrices: {},
   currentSheet: null,
   filteredRows: [],
   chart1: null,
@@ -10,6 +10,7 @@ const state = {
 const fileInput = document.getElementById("fileInput");
 const sheetSelect = document.getElementById("sheetSelect");
 const yearFilter = document.getElementById("yearFilter");
+const monthFilter = document.getElementById("monthFilter");
 const searchInput = document.getElementById("searchInput");
 const onlyAlertsCheck = document.getElementById("onlyAlertsCheck");
 const exportCsvBtn = document.getElementById("exportCsvBtn");
@@ -17,10 +18,14 @@ const statusText = document.getElementById("statusText");
 
 fileInput.addEventListener("change", handleFileUpload);
 sheetSelect.addEventListener("change", () => {
-  populateYearFilter(sheetSelect.value);
+  populateDateFilters(sheetSelect.value);
   renderDashboard();
 });
-yearFilter.addEventListener("change", renderDashboard);
+yearFilter.addEventListener("change", () => {
+  populateMonthFilter(sheetSelect.value, yearFilter.value);
+  renderDashboard();
+});
+monthFilter.addEventListener("change", renderDashboard);
 searchInput.addEventListener("input", renderDashboard);
 onlyAlertsCheck.addEventListener("change", renderDashboard);
 exportCsvBtn.addEventListener("click", exportFilteredCsv);
@@ -37,14 +42,11 @@ function handleFileUpload(event) {
     state.sheets = {};
     state.bmpPrices = {};
 
-    // 1. Extrai todas as abas
     workbook.SheetNames.forEach((name) => {
       const sheet = workbook.Sheets[name];
-      const rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
-      state.sheets[name] = rows;
+      state.sheets[name] = XLSX.utils.sheet_to_json(sheet, { defval: "" });
     });
 
-    // 2. Se existir a aba BMP, cria índice de preços unitários para cruzamento
     if (state.sheets["BMP"]) {
       state.sheets["BMP"].forEach((row) => {
         const cod = normalizeText(row["Cód EBF"]);
@@ -55,12 +57,10 @@ function handleFileUpload(event) {
       });
     }
 
-    // 3. Aplica limpeza e auditoria em todas as abas
     workbook.SheetNames.forEach((name) => {
       state.sheets[name] = enrichRows(name, state.sheets[name]);
     });
 
-    // 4. Atualiza seletor de abas
     sheetSelect.innerHTML = "";
     workbook.SheetNames.forEach((name) => {
       const opt = document.createElement("option");
@@ -71,6 +71,7 @@ function handleFileUpload(event) {
 
     sheetSelect.disabled = false;
     yearFilter.disabled = false;
+    monthFilter.disabled = false;
     searchInput.disabled = false;
     onlyAlertsCheck.disabled = false;
     exportCsvBtn.disabled = false;
@@ -80,7 +81,7 @@ function handleFileUpload(event) {
 
     const initialSheet = workbook.SheetNames.includes("EBF") ? "EBF" : workbook.SheetNames[0];
     sheetSelect.value = initialSheet;
-    populateYearFilter(initialSheet);
+    populateDateFilters(initialSheet);
     renderDashboard();
   };
 
@@ -105,17 +106,34 @@ function parseNumber(val) {
   return Number.isFinite(num) ? num : 0;
 }
 
-function extractYear(val) {
-  if (!val) return null;
+function extractYearMonth(val) {
+  if (!val) return { year: null, month: null, ym: "SEM_DATA" };
+
   if (val instanceof Date && !isNaN(val)) {
-    return val.getFullYear();
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, "0");
+    return { year: y, month: m, ym: `${y}-${m}` };
   }
+
   const str = String(val).trim();
-  const isoMatch = str.match(/^(\d{4})[-/]\d{2}[-/]\d{2}/);
-  if (isoMatch) return parseInt(isoMatch[1], 10);
-  const brMatch = str.match(/^\d{2}[-/]\d{2}[-/](\d{4})/);
-  if (brMatch) return parseInt(brMatch[1], 10);
-  return null;
+
+  // Formato ISO ou AAAA-MM-DD
+  const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    const y = parseInt(isoMatch[1], 10);
+    const m = String(parseInt(isoMatch[2], 10)).padStart(2, "0");
+    return { year: y, month: m, ym: `${y}-${m}` };
+  }
+
+  // Formato BR DD/MM/AAAA
+  const brMatch = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (brMatch) {
+    const y = parseInt(brMatch[3], 10);
+    const m = String(parseInt(brMatch[2], 10)).padStart(2, "0");
+    return { year: y, month: m, ym: `${y}-${m}` };
+  }
+
+  return { year: null, month: null, ym: "SEM_DATA" };
 }
 
 function formatDateCell(val) {
@@ -132,15 +150,14 @@ function enrichRows(sheetName, rows) {
       cleanRow[k.trim()] = formatDateCell(rawRow[k]);
     });
 
-    const alerts = [];
-    const dateVal = cleanRow["Data Entrada"] || cleanRow["DT_REC"] || cleanRow["DATA DO RECEBIMENTO"];
-    const year = extractYear(rawRow["Data Entrada"] || rawRow["DT_REC"] || rawRow["DATA DO RECEBIMENTO"]);
+    const rawDate = rawRow["Data Entrada"] ?? rawRow["DT_REC"] ?? rawRow["DATA DO RECEBIMENTO"] ?? rawRow["DATA EMISSÃO"];
+    const { year, ym } = extractYearMonth(rawDate);
 
+    const alerts = [];
     if (year && (year < 2024 || year > 2027)) {
       alerts.push(`Data atípica (${year})`);
     }
 
-    // Validação matemática: Vlr_Unt * Qty_Recebido vs Vlr_Total
     if ("Vlr_Unt" in cleanRow && "Qty_Recebido" in cleanRow && "Vlr_Total" in cleanRow) {
       const unit = parseNumber(cleanRow["Vlr_Unt"]);
       const qty = parseNumber(cleanRow["Qty_Recebido"]);
@@ -149,7 +166,6 @@ function enrichRows(sheetName, rows) {
         alerts.push("Dif. cálculo total");
       }
 
-      // Cruzamento com BMP
       const cod = normalizeText(cleanRow["Código"]);
       if (cod && state.bmpPrices[cod]) {
         const bmpUnit = state.bmpPrices[cod];
@@ -166,22 +182,51 @@ function enrichRows(sheetName, rows) {
     return {
       ...cleanRow,
       _ano: year ? String(year) : "SEM_DATA",
+      _ym: ym,
       _auditoria: alerts.join(" | ")
     };
   });
 }
 
-function populateYearFilter(sheetName) {
+function populateDateFilters(sheetName) {
   const rows = state.sheets[sheetName] || [];
   const years = [...new Set(rows.map((r) => r._ano))].sort();
 
-  yearFilter.innerHTML = `<option value="ALL">Todos os anos (${rows.length})</option>`;
+  yearFilter.innerHTML = `<option value="ALL">Todos os anos</option>`;
   years.forEach((y) => {
     const opt = document.createElement("option");
     opt.value = y;
     opt.textContent = y === "SEM_DATA" ? "Sem data" : `Ano ${y}`;
     yearFilter.appendChild(opt);
   });
+
+  populateMonthFilter(sheetName, "ALL");
+}
+
+function populateMonthFilter(sheetName, selectedYear) {
+  const rows = (state.sheets[sheetName] || []).filter(
+    (r) => selectedYear === "ALL" || r._ano === selectedYear
+  );
+  const months = [...new Set(rows.map((r) => r._ym))].sort();
+
+  monthFilter.innerHTML = `<option value="ALL">Todos os meses</option>`;
+  months.forEach((ym) => {
+    const opt = document.createElement("option");
+    opt.value = ym;
+    opt.textContent = ym === "SEM_DATA" ? "Sem data" : formatMonthLabel(ym);
+    monthFilter.appendChild(opt);
+  });
+}
+
+function formatMonthLabel(ym) {
+  const parts = ym.split("-");
+  if (parts.length !== 2) return ym;
+  const monthNames = {
+    "01": "Jan", "02": "Fev", "03": "Mar", "04": "Abr",
+    "05": "Mai", "06": "Jun", "07": "Jul", "08": "Ago",
+    "09": "Set", "10": "Out", "11": "Nov", "12": "Dez"
+  };
+  return `${monthNames[parts[1]] || parts[1]}/${parts[0]}`;
 }
 
 function findColumn(rows, candidates) {
@@ -204,15 +249,17 @@ function renderDashboard() {
 
   state.currentSheet = sheetName;
   const selectedYear = yearFilter.value;
+  const selectedMonth = monthFilter.value;
   const query = searchInput.value.trim().toLowerCase();
   const onlyAlerts = onlyAlertsCheck.checked;
 
   const filtered = state.sheets[sheetName].filter((row) => {
     if (selectedYear !== "ALL" && row._ano !== selectedYear) return false;
+    if (selectedMonth !== "ALL" && row._ym !== selectedMonth) return false;
     if (onlyAlerts && !row._auditoria) return false;
     if (query) {
       const match = Object.entries(row).some(([k, v]) => {
-        if (k === "_ano") return false;
+        if (k.startsWith("_")) return false;
         return String(v).toLowerCase().includes(query);
       });
       if (!match) return false;
@@ -237,25 +284,29 @@ function renderDashboard() {
 }
 
 function renderCharts(rows, totalCol) {
-  const catCol = findColumn(rows, ["Fornecedor", "FORNECEDOR", "TIPO DE DIVERGÊNCIA", "SETOR", "EMPRESA"]);
-  const grpCol = findColumn(rows, ["TIPO DE DIVERGÊNCIA", "Conferido Por", "VISTO CONFERÊNCIA", "Status", "UN_Medida", "UN"]);
-
-  const map1 = {};
-  const map2 = {};
-
+  // Gráfico 1: Separado por mês (AAAA-MM) em ordem cronológica
+  const monthlyMap = {};
   rows.forEach((r) => {
-    if (catCol) {
-      const key1 = normalizeText(r[catCol]) || "NÃO INFORMADO";
-      map1[key1] = (map1[key1] || 0) + (totalCol ? parseNumber(r[totalCol]) : 1);
-    }
-    if (grpCol) {
-      const key2 = normalizeText(r[grpCol]) || "NÃO INFORMADO";
-      map2[key2] = (map2[key2] || 0) + 1;
-    }
+    const key = r._ym || "SEM_DATA";
+    monthlyMap[key] = (monthlyMap[key] || 0) + (totalCol ? parseNumber(r[totalCol]) : 1);
   });
 
-  const top1 = Object.entries(map1).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  const top2 = Object.entries(map2).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const sortedMonths = Object.keys(monthlyMap).sort();
+  const monthLabels = sortedMonths.map((ym) => (ym === "SEM_DATA" ? "Sem data" : formatMonthLabel(ym)));
+  const monthValues = sortedMonths.map((ym) => monthlyMap[ym]);
+
+  document.getElementById("chart1Title").textContent = totalCol
+    ? `Valor por Mês (${totalCol})`
+    : "Quantidade de Registros por Mês";
+
+  // Gráfico 2: Distribuição por categoria / conferente / tipo
+  const grpCol = findColumn(rows, ["TIPO DE DIVERGÊNCIA", "Conferido Por", "VISTO CONFERÊNCIA", "Status", "UN_Medida", "UN"]);
+  const map2 = {};
+  rows.forEach((r) => {
+    const k2 = grpCol ? (normalizeText(r[grpCol]) || "NÃO INFORMADO") : (r._ym || "SEM_DATA");
+    map2[k2] = (map2[k2] || 0) + 1;
+  });
+  const top2 = Object.entries(map2).sort((a, b) => b[1] - a[1]).slice(0, 7);
 
   if (state.chart1) state.chart1.destroy();
   if (state.chart2) state.chart2.destroy();
@@ -263,22 +314,23 @@ function renderCharts(rows, totalCol) {
   state.chart1 = new Chart(document.getElementById("chart1"), {
     type: "bar",
     data: {
-      labels: top1.map((i) => i[0]),
+      labels: monthLabels,
       datasets: [{
-        label: totalCol ? `Total (${totalCol})` : "Ocorrências",
-        data: top1.map((i) => i[1]),
+        label: totalCol ? "Valor (R$)" : "Registros",
+        data: monthValues,
         backgroundColor: "#38bdf8",
         borderRadius: 6
       }]
     },
     options: {
-      indexAxis: "y",
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { display: false } },
+      plugins: {
+        legend: { display: false }
+      },
       scales: {
-        x: { ticks: { color: "#94a3b8" }, grid: { color: "#26334d" } },
-        y: { ticks: { color: "#f1f5f9" }, grid: { display: false } }
+        x: { ticks: { color: "#f1f5f9" }, grid: { display: false } },
+        y: { ticks: { color: "#94a3b8" }, grid: { color: "#26334d" } }
       }
     }
   });
@@ -289,7 +341,7 @@ function renderCharts(rows, totalCol) {
       labels: top2.map((i) => i[0]),
       datasets: [{
         data: top2.map((i) => i[1]),
-        backgroundColor: ["#38bdf8", "#22c55e", "#f59e0b", "#a855f7", "#ec4899", "#14b8a6", "#f97316", "#64748b"],
+        backgroundColor: ["#38bdf8", "#22c55e", "#f59e0b", "#a855f7", "#ec4899", "#14b8a6", "#64748b"],
         borderWidth: 0
       }]
     },
@@ -299,7 +351,7 @@ function renderCharts(rows, totalCol) {
       plugins: {
         legend: {
           position: "right",
-          labels: { color: "#f1f5f9", boxWidth: 12 }
+          labels: { color: "#f1f5f9", boxWidth: 12, font: { size: 11 } }
         }
       }
     }
