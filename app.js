@@ -1,1285 +1,597 @@
 "use strict";
-
-/*
- * CONTROLE DE RECEBIMENTO — BI SUITE
- */
-
-const state = {
-  sheets: {},
-  bmpPrices: {},
-  currentSheet: null,
-  filteredRows: [],
-  editingRowId: null,
-  chart1: null,
-  chart2: null
-};
-
-const $ = (id) => document.getElementById(id);
-
-const fileInput = $("fileInput");
-const sheetSelect = $("sheetSelect");
-const yearFilter = $("yearFilter");
-const monthFilter = $("monthFilter");
-const searchInput = $("searchInput");
-const onlyAlertsCheck = $("onlyAlertsCheck");
-const exportCsvBtn = $("exportCsvBtn");
-const statusText = $("statusText");
-
-const chart1Mode = $("chart1Mode");
-const chart1Scale = $("chart1Scale");
-const chart2Mode = $("chart2Mode");
-const chart2Scale = $("chart2Scale");
-
-const divModal = $("divModal");
-const closeModalBtn = $("closeModalBtn");
-const divForm = $("divForm");
-const divTypeSelect = $("divTypeSelect");
-const customDivBox = $("customDivBox");
-const customDivInput = $("customDivInput");
-const divObsInput = $("divObsInput");
-const clearDivBtn = $("clearDivBtn");
-const divModalContext = $("divModalContext");
-
-function setStatus(message, isError = false) {
-  statusText.textContent = message;
-  statusText.style.color = isError ? "#f87171" : "";
-}
-
-function escapeHtml(value) {
-  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;"
-  })[char]);
-}
-
-function normalizeText(value) {
-  if (value === null || value === undefined) return "";
-  return String(value).trim().replace(/\s+/g, " ").toUpperCase();
-}
-
-function parseNumber(value) {
-  if (typeof value === "number") {
-    return Number.isFinite(value) ? value : 0;
-  }
-
-  if (value === null || value === undefined || value === "") {
-    return 0;
-  }
-
-  let str = String(value)
-    .trim()
-    .replace(/\s/g, "")
-    .replace(/[R$]/gi, "");
-
-  if (!str) return 0;
-
-  if (str.includes(",") && str.includes(".")) {
-    str = str.replace(/\./g, "").replace(",", ".");
-  } else if (str.includes(",")) {
-    str = str.replace(",", ".");
-  }
-
-  const number = Number(str.replace(/[^\d.-]/g, ""));
-  return Number.isFinite(number) ? number : 0;
-}
-
-function formatBRL(value) {
-  return Number(value || 0).toLocaleString("pt-BR", {
-    style: "currency",
-    currency: "BRL"
-  });
-}
-
-function toDateParts(value) {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return {
-      year: value.getFullYear(),
-      month: String(value.getMonth() + 1).padStart(2, "0")
-    };
-  }
-
-  if (typeof value === "number" && window.XLSX?.SSF) {
-    const parsed = window.XLSX.SSF.parse_date_code(value);
-
-    if (parsed?.y && parsed?.m) {
-      return {
-        year: parsed.y,
-        month: String(parsed.m).padStart(2, "0")
-      };
-    }
-  }
-
-  const text = String(value ?? "").trim();
-
-  let match = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-
-  if (match) {
-    return {
-      year: Number(match[1]),
-      month: String(Number(match[2])).padStart(2, "0")
-    };
-  }
-
-  match = text.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
-
-  if (match) {
-    return {
-      year: Number(match[3]),
-      month: String(Number(match[2])).padStart(2, "0")
-    };
-  }
-
-  return {
-    year: null,
-    month: null
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const state = {
+    sheets: {},
+    current: "",
+    rows: [],
+    filtered: [],
+    editing: null,
+    charts: { one: null, two: null },
   };
-}
-
-function formatDateCell(value) {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return value.toLocaleDateString("pt-BR");
-  }
-
-  return value;
-}
-
-function getDateValue(row) {
-  const keys = [
-    "Data Entrada",
-    "DT_REC",
-    "DATA DO RECEBIMENTO",
-    "DATA EMISSÃO",
-    "DATA EMISSAO",
-    "DATA",
-    "DT_ENTRADA"
-  ];
-
-  for (const key of keys) {
-    if (
-      row[key] !== undefined &&
-      row[key] !== null &&
-      row[key] !== ""
-    ) {
-      return row[key];
-    }
-  }
-
-  const found = Object.keys(row).find((key) =>
-    /DATA|DT[_ ]/.test(normalizeText(key))
-  );
-
-  return found ? row[found] : "";
-}
-
-function getRowAlertText(row) {
-  const messages = [];
-
-  if (row._manualDiv) {
-    messages.push(
-      row._manualObs
-        ? `${row._manualDiv} (${row._manualObs})`
-        : row._manualDiv
-    );
-  }
-
-  if (row._autoAlerts) {
-    messages.push(row._autoAlerts);
-  }
-
-  return messages.join(" | ");
-}
-
-function findColumn(rows, candidates) {
-  if (!rows.length) return null;
-
-  const columns = Object.keys(rows[0]).filter(
-    (key) => !key.startsWith("_")
-  );
-
-  for (const candidate of candidates) {
-    const found = columns.find(
-      (column) =>
-        normalizeText(column) === normalizeText(candidate)
-    );
-
-    if (found) return found;
-  }
-
-  return null;
-}
-
-function enrichRows(sheetName, rows) {
-  return rows.map((rawRow, index) => {
-    const cleanRow = {};
-
-    Object.keys(rawRow).forEach((key) => {
-      const cleanKey = String(key).trim();
-      cleanRow[cleanKey] = formatDateCell(rawRow[key]);
+  const money = (n) =>
+    Number(n || 0).toLocaleString("pt-BR", {
+      style: "currency",
+      currency: "BRL",
     });
-
-    const dateParts = toDateParts(getDateValue(rawRow));
-
-    const ym =
-      dateParts.year && dateParts.month
-        ? `${dateParts.year}-${dateParts.month}`
-        : "SEM_DATA";
-
-    const alerts = [];
-
-    if (
-      dateParts.year &&
-      (dateParts.year < 2024 || dateParts.year > 2027)
-    ) {
-      alerts.push(`Data atípica (${dateParts.year})`);
+  const norm = (v) =>
+    String(v ?? "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .toUpperCase();
+  const esc = (v) =>
+    String(v ?? "").replace(
+      /[&<>"']/g,
+      (c) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        }[c])
+    );
+  function status(msg, error = false) {
+    $("statusText").textContent = msg;
+    $("statusText").style.color = error ? "#fca5a5" : "";
+  }
+  function num(v) {
+    if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+    let s = String(v ?? "")
+      .trim()
+      .replace(/\s/g, "")
+      .replace(/[R$]/gi, "");
+    if (!s) return 0;
+    if (s.includes(",") && s.includes("."))
+      s = s.replace(/\./g, "").replace(",", ".");
+    else if (s.includes(",")) s = s.replace(",", ".");
+    const n = Number(s.replace(/[^\d.-]/g, ""));
+    return Number.isFinite(n) ? n : 0;
+  }
+  function findKey(row, candidates) {
+    const keys = Object.keys(row || {});
+    for (const c of candidates) {
+      const k = keys.find((x) => norm(x) === norm(c));
+      if (k) return k;
     }
-
-    const unitCol = findColumn(
-      [cleanRow],
-      ["Vlr_Unt", "VL UNIT", "VALOR UNITÁRIO"]
-    );
-
-    const qtyCol = findColumn(
-      [cleanRow],
-      ["Qty_Recebido", "QTY_RECEBIDO", "QUANTIDADE"]
-    );
-
-    const totalCol = findColumn(
-      [cleanRow],
-      ["Vlr_Total", "VLR_TOTAL", "VL C/ IPI"]
-    );
-
-    if (unitCol && qtyCol && totalCol) {
-      const unit = parseNumber(cleanRow[unitCol]);
-      const quantity = parseNumber(cleanRow[qtyCol]);
-      const total = parseNumber(cleanRow[totalCol]);
-
+    return null;
+  }
+  function dateInfo(row) {
+    const key =
+      findKey(row, [
+        "Data Entrada",
+        "DT_REC",
+        "DATA DO RECEBIMENTO",
+        "DATA EMISSÃO",
+        "DATA EMISSAO",
+        "DATA",
+        "DT_ENTRADA",
+      ]) || Object.keys(row).find((k) => /DATA|DT[_ ]/i.test(k));
+    const v = key ? row[key] : "";
+    if (v instanceof Date && !isNaN(v))
+      return {
+        year: String(v.getFullYear()),
+        ym: `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, "0")}`,
+      };
+    if (typeof v === "number" && window.XLSX?.SSF) {
+      const d = XLSX.SSF.parse_date_code(v);
+      if (d?.y && d?.m)
+        return {
+          year: String(d.y),
+          ym: `${d.y}-${String(d.m).padStart(2, "0")}`,
+        };
+    }
+    const s = String(v ?? "").trim();
+    let m = s.match(/^(\d{4})[-/](\d{1,2})/);
+    if (m) return { year: m[1], ym: `${m[1]}-${m[2].padStart(2, "0")}` };
+    m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+    if (m) return { year: m[3], ym: `${m[3]}-${m[2].padStart(2, "0")}` };
+    return { year: "SEM_DATA", ym: "SEM_DATA" };
+  }
+  function alertText(r) {
+    return [
+      r._manualDiv
+        ? r._manualObs
+          ? `${r._manualDiv} (${r._manualObs})`
+          : r._manualDiv
+        : "",
+      r._autoAlerts || "",
+    ]
+      .filter(Boolean)
+      .join(" | ");
+  }
+  function prepareRows(sheet, raw) {
+    return raw.map((source, i) => {
+      const row = {};
+      Object.keys(source).forEach(
+        (k) =>
+          (row[String(k).trim()] =
+            source[k] instanceof Date
+              ? source[k].toLocaleDateString("pt-BR")
+              : source[k])
+      );
+      const d = dateInfo(source),
+        alerts = [];
+      const unit = findKey(row, [
+        "Vlr_Unt",
+        "VL UNIT",
+        "VALOR UNITÁRIO",
+        "VALOR UNITARIO",
+      ]);
+      const qty = findKey(row, [
+        "Qty_Recebido",
+        "QTY_RECEBIDO",
+        "QUANTIDADE",
+        "QTD",
+      ]);
+      const total = findKey(row, [
+        "Vlr_Total",
+        "VLR_TOTAL",
+        "VL C/ IPI",
+        "VALOR TOTAL",
+        "TOTAL",
+      ]);
       if (
-        unit > 0 &&
-        quantity > 0 &&
-        Math.abs(unit * quantity - total) > 0.05
-      ) {
+        unit &&
+        qty &&
+        total &&
+        num(row[unit]) > 0 &&
+        num(row[qty]) > 0 &&
+        Math.abs(num(row[unit]) * num(row[qty]) - num(row[total])) > 0.05
+      )
         alerts.push("Diferença no cálculo do total");
-      }
-
-      const codeCol = findColumn(
-        [cleanRow],
-        ["Código", "Cód EBF", "CÓDIGO"]
-      );
-
-      const code = codeCol
-        ? normalizeText(cleanRow[codeCol])
-        : "";
-
-      if (
-        code &&
-        state.bmpPrices[code] &&
-        unit > 0 &&
-        Math.abs(unit - state.bmpPrices[code]) > 0.02
-      ) {
-        alerts.push(
-          `Preço diferente do BMP (${formatBRL(state.bmpPrices[code])})`
-        );
-      }
-    }
-
-    if (
-      normalizeText(sheetName) === "DIV" &&
-      !normalizeText(cleanRow["PRODUTO"] || cleanRow["Produto"])
-    ) {
-      alerts.push("Produto não informado");
-    }
-
-    return {
-      ...cleanRow,
-      _rowId: `${sheetName}_${index}`,
-      _ano: dateParts.year ? String(dateParts.year) : "SEM_DATA",
-      _ym: ym,
-      _autoAlerts: alerts.join(" | "),
-      _manualDiv: "",
-      _manualObs: ""
-    };
-  });
-}
-function handleFileUpload(event) {
-  const file = event.target.files?.[0];
-  if (!file) return;
-
-  if (!window.XLSX) {
-    setStatus(
-      "Não foi possível carregar a biblioteca Excel. Verifique sua internet e atualize a página.",
-      true
-    );
-    return;
+      if (norm(sheet) === "DIV" && !norm(row.PRODUTO || row.Produto))
+        alerts.push("Produto não informado");
+      return {
+        ...row,
+        _id: `${sheet}_${i}`,
+        _year: d.year,
+        _ym: d.ym,
+        _autoAlerts: alerts.join(" | "),
+        _manualDiv: "",
+        _manualObs: "",
+      };
+    });
   }
-
-  const extension = file.name.split(".").pop().toLowerCase();
-
-  if (!["xlsx", "xls", "csv"].includes(extension)) {
-    setStatus(
-      "Formato não suportado. Selecione um arquivo XLSX, XLS ou CSV.",
-      true
-    );
-    return;
-  }
-
-  setStatus(`Lendo ${file.name}...`);
-
-  const reader = new FileReader();
-
-  reader.onerror = () => {
-    setStatus(
-      "Falha ao ler o arquivo. Tente selecioná-lo novamente.",
-      true
-    );
-  };
-
-  reader.onload = (loadEvent) => {
-    try {
-      const data = new Uint8Array(loadEvent.target.result);
-
-      const workbook = XLSX.read(data, {
-        type: "array",
-        cellDates: true,
-        raw: false
-      });
-
-      if (!workbook.SheetNames?.length) {
-        throw new Error("O arquivo não contém abas com dados.");
-      }
-
-      state.sheets = {};
-      state.bmpPrices = {};
-
-      workbook.SheetNames.forEach((name) => {
-        const worksheet = workbook.Sheets[name];
-
-        const json = XLSX.utils.sheet_to_json(worksheet, {
-          defval: "",
-          raw: true,
-          blankrows: false
-        });
-
-        state.sheets[name] = json;
-      });
-
-      const bmpSheet = workbook.SheetNames.find(
-        (name) => normalizeText(name) === "BMP"
-      );
-
-      if (bmpSheet) {
-        state.sheets[bmpSheet].forEach((row) => {
-          const code = normalizeText(
-            row["Cód EBF"] ??
-            row["Código"] ??
-            row["CODIGO"]
-          );
-
-          const price = parseNumber(
-            row["VL UNIT"] ??
-            row["Vlr_Unt"] ??
-            row["VALOR UNITARIO"]
-          );
-
-          if (code && price > 0 && !state.bmpPrices[code]) {
-            state.bmpPrices[code] = price;
-          }
-        });
-      }
-
-      workbook.SheetNames.forEach((name) => {
-        state.sheets[name] = enrichRows(
-          name,
-          state.sheets[name]
-        );
-      });
-
-      sheetSelect.innerHTML = "";
-
-      workbook.SheetNames.forEach((name) => {
-        const option = document.createElement("option");
-
-        option.value = name;
-        option.textContent =
-          `${name} (${state.sheets[name].length})`;
-
-        sheetSelect.appendChild(option);
-      });
-
-      [
-        sheetSelect,
-        yearFilter,
-        monthFilter,
-        searchInput,
-        onlyAlertsCheck,
-        exportCsvBtn
-      ].forEach((element) => {
-        element.disabled = false;
-      });
-
-      $("kpiSheets").textContent =
-        workbook.SheetNames.length.toLocaleString("pt-BR");
-
-      const initialSheet =
-        workbook.SheetNames.find(
-          (name) => normalizeText(name) === "EBF"
-        ) || workbook.SheetNames[0];
-
-      sheetSelect.value = initialSheet;
-      searchInput.value = "";
-      onlyAlertsCheck.checked = false;
-
-      populateDateFilters(initialSheet);
-      renderDashboard();
-
-      const totalRows = Object.values(state.sheets).reduce(
-        (sum, rows) => sum + rows.length,
-        0
-      );
-
-      setStatus(
-        `${file.name} • ${workbook.SheetNames.length} abas • ${totalRows} registros carregados`
-      );
-
-    } catch (error) {
-      console.error(error);
-
-      setStatus(
-        `Erro ao importar: ${error.message || "arquivo inválido ou estrutura não reconhecida."}`,
+  function handleFile(file) {
+    if (!file) return;
+    const ext = file.name.split(".").pop().toLowerCase();
+    if (!["xlsx", "xls", "xlsm", "csv"].includes(ext)) {
+      status("Formato inválido. Use XLSX, XLS, XLSM ou CSV.", true);
+      return;
+    }
+    if (!window.XLSX) {
+      status(
+        "A biblioteca Excel não carregou. Confira a internet e recarregue a página.",
         true
       );
+      return;
     }
-  };
-
-  reader.readAsArrayBuffer(file);
-}
-
-function formatMonthLabel(ym) {
-  const [year, month] = String(ym).split("-");
-
-  const names = [
-    "Jan", "Fev", "Mar", "Abr",
-    "Mai", "Jun", "Jul", "Ago",
-    "Set", "Out", "Nov", "Dez"
-  ];
-
-  return month && year
-    ? `${names[Number(month) - 1] || month}/${year}`
-    : ym;
-}
-
-function populateDateFilters(sheetName) {
-  const rows = state.sheets[sheetName] || [];
-
-  const years = [
-    ...new Set(rows.map((row) => row._ano))
-  ].sort();
-
-  yearFilter.innerHTML =
-    '<option value="ALL">Ano: Todos</option>';
-
-  years.forEach((year) => {
-    const option = document.createElement("option");
-
-    option.value = year;
-
-    option.textContent =
-      year === "SEM_DATA"
-        ? "Ano: Sem data"
-        : `Ano: ${year}`;
-
-    yearFilter.appendChild(option);
-  });
-
-  yearFilter.value = "ALL";
-
-  populateMonthFilter(sheetName, "ALL");
-}
-
-function populateMonthFilter(sheetName, selectedYear) {
-  const rows = (state.sheets[sheetName] || []).filter(
-    (row) =>
-      selectedYear === "ALL" ||
-      row._ano === selectedYear
-  );
-
-  const months = [
-    ...new Set(rows.map((row) => row._ym))
-  ].sort();
-
-  monthFilter.innerHTML =
-    '<option value="ALL">Mês: Todos</option>';
-
-  months.forEach((ym) => {
-    const option = document.createElement("option");
-
-    option.value = ym;
-
-    option.textContent =
-      ym === "SEM_DATA"
-        ? "Mês: Sem data"
-        : `Mês: ${formatMonthLabel(ym)}`;
-
-    monthFilter.appendChild(option);
-  });
-
-  monthFilter.value = "ALL";
-}
-
-function applyVisualScale(values, scaleMode) {
-  if (scaleMode !== "cap_p90" || values.length < 3) {
-    return values;
-  }
-
-  const positives = values
-    .filter((value) => value > 0)
-    .sort((a, b) => a - b);
-
-  if (positives.length < 3) return values;
-
-  const cap = positives[
-    Math.floor((positives.length - 1) * 0.9)
-  ];
-
-  return values.map((value) =>
-    value > cap ? cap : value
-  );
-}
-
-function buildChartConfig(mode, rows, totalColumn) {
-  if (mode === "month_bar" || mode === "month_line") {
-    const grouped = {};
-
-    rows.forEach((row) => {
-      const key = row._ym || "SEM_DATA";
-
-      grouped[key] =
-        (grouped[key] || 0) +
-        (totalColumn ? parseNumber(row[totalColumn]) : 1);
-    });
-
-    const keys = Object.keys(grouped).sort();
-
-    return {
-      title: totalColumn
-        ? "Valor recebido por mês"
-        : "Registros por mês",
-
-      type: mode === "month_line" ? "line" : "bar",
-
-      horizontal: false,
-
-      labels: keys.map((key) =>
-        key === "SEM_DATA"
-          ? "Sem data"
-          : formatMonthLabel(key)
-      ),
-
-      values: keys.map((key) => grouped[key])
-    };
-  }
-
-  if (mode === "supplier_bar") {
-    const supplierColumn = findColumn(rows, [
-      "Fornecedor",
-      "FORNECEDOR",
-      "EMPRESA",
-      "RAZÃO SOCIAL"
-    ]);
-
-    const grouped = {};
-
-    rows.forEach((row) => {
-      const name = supplierColumn
-        ? normalizeText(row[supplierColumn]) || "NÃO INFORMADO"
-        : "NÃO INFORMADO";
-
-      grouped[name] =
-        (grouped[name] || 0) +
-        (totalColumn ? parseNumber(row[totalColumn]) : 1);
-    });
-
-    const top = Object.entries(grouped)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 8);
-
-    return {
-      title: totalColumn
-        ? "Top fornecedores por valor"
-        : "Top fornecedores por quantidade",
-
-      type: "bar",
-      horizontal: true,
-
-      labels: top.map((item) => item[0]),
-      values: top.map((item) => item[1])
-    };
-  }
-
-  const categoryColumn = findColumn(rows, [
-    "TIPO DE DIVERGÊNCIA",
-    "TIPO DIVERGENCIA",
-    "Conferido Por",
-    "VISTO CONFERÊNCIA",
-    "Status",
-    "UN_Medida",
-    "UN"
-  ]);
-
-  const grouped = {};
-
-  rows.forEach((row) => {
-    const category =
-      normalizeText(row._manualDiv) ||
-      (categoryColumn
-        ? normalizeText(row[categoryColumn])
-        : "") ||
-      "SEM CATEGORIA";
-
-    grouped[category] =
-      (grouped[category] || 0) + 1;
-  });
-
-  const top = Object.entries(grouped)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 8);
-
-  return {
-    title: categoryColumn
-      ? `Distribuição por ${categoryColumn}`
-      : "Distribuição por categoria",
-
-    type: mode === "category_doughnut"
-      ? "doughnut"
-      : "bar",
-
-    horizontal: false,
-
-    labels: top.map((item) => item[0]),
-    values: top.map((item) => item[1])
-  };
-}
-function renderChart(
-  canvasId,
-  mode,
-  scaleMode,
-  titleId,
-  rows,
-  totalColumn,
-  stateKey
-) {
-  const titleElement = $(titleId);
-  const canvas = $(canvasId);
-
-  if (!canvas || !window.Chart) return;
-
-  const config = buildChartConfig(
-    mode,
-    rows,
-    totalColumn
-  );
-
-  const visualValues = applyVisualScale(
-    config.values,
-    scaleMode
-  );
-
-  titleElement.textContent =
-    config.title +
-    (scaleMode === "cap_p90"
-      ? " • escala ajustada"
-      : "");
-
-  if (state[stateKey]) {
-    state[stateKey].destroy();
-  }
-
-  const colors = [
-    "#38bdf8",
-    "#10b981",
-    "#f59e0b",
-    "#818cf8",
-    "#ec4899",
-    "#14b8a6",
-    "#fb7185",
-    "#64748b"
-  ];
-
-  const doughnut = config.type === "doughnut";
-
-  state[stateKey] = new Chart(canvas, {
-    type: config.type,
-
-    data: {
-      labels: config.labels,
-
-      datasets: [{
-        label: config.title,
-        data: visualValues,
-
-        backgroundColor: doughnut
-          ? colors
-          : "rgba(56,189,248,.85)",
-
-        borderColor: config.type === "line"
-          ? "#38bdf8"
-          : "#11192b",
-
-        borderWidth: config.type === "line"
-          ? 2
-          : doughnut
-            ? 1
-            : 0,
-
-        borderRadius: config.type === "bar" ? 6 : 0,
-
-        pointRadius: config.type === "line" ? 3 : 0,
-
-        tension: 0.3,
-        fill: false
-      }]
-    },
-
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-
-      indexAxis: config.horizontal ? "y" : "x",
-
-      plugins: {
-        legend: {
-          display: doughnut,
-          position: "right",
-
-          labels: {
-            color: "#e2e8f0",
-            boxWidth: 11,
-            padding: 10
-          }
-        },
-
-        tooltip: {
-          callbacks: {
-            label(context) {
-              const actual =
-                config.values[context.dataIndex] ?? 0;
-
-              return totalColumn
-                ? formatBRL(actual)
-                : actual.toLocaleString("pt-BR");
-            }
-          }
-        }
-      },
-
-      scales: doughnut
-        ? {}
-        : {
-            x: {
-              ticks: {
-                color: "#94a3b8",
-                maxRotation: 30
-              },
-
-              grid: {
-                color: config.horizontal
-                  ? "rgba(148,163,184,.1)"
-                  : "transparent"
-              }
-            },
-
-            y: {
-              beginAtZero: true,
-
-              ticks: {
-                color: "#94a3b8",
-
-                callback(value) {
-                  if (config.horizontal || !totalColumn) {
-                    return value;
-                  }
-
-                  if (value >= 1000000) {
-                    return `R$ ${(value / 1000000).toFixed(1)} mi`;
-                  }
-
-                  if (value >= 1000) {
-                    return `R$ ${(value / 1000).toFixed(0)} mil`;
-                  }
-
-                  return `R$ ${value}`;
-                }
-              },
-
-              grid: {
-                color: "rgba(148,163,184,.1)"
-              }
-            }
-          }
-    }
-  });
-}
-
-function renderDashboard() {
-  const sheetName = sheetSelect.value;
-
-  if (!sheetName || !state.sheets[sheetName]) {
-    return;
-  }
-
-  state.currentSheet = sheetName;
-
-  const selectedYear = yearFilter.value;
-  const selectedMonth = monthFilter.value;
-
-  const query = searchInput.value
-    .trim()
-    .toLocaleLowerCase("pt-BR");
-
-  const onlyAlerts = onlyAlertsCheck.checked;
-
-  const filtered = state.sheets[sheetName].filter((row) => {
-    if (
-      selectedYear !== "ALL" &&
-      row._ano !== selectedYear
-    ) {
-      return false;
-    }
-
-    if (
-      selectedMonth !== "ALL" &&
-      row._ym !== selectedMonth
-    ) {
-      return false;
-    }
-
-    const alertText = getRowAlertText(row);
-
-    if (onlyAlerts && !alertText) {
-      return false;
-    }
-
-    if (query) {
-      const searchable = Object.entries(row)
-        .filter(([key]) => !key.startsWith("_"))
-        .some(([, value]) =>
-          String(value).toLocaleLowerCase("pt-BR").includes(query)
+    status(`Lendo ${file.name}...`);
+    const reader = new FileReader();
+    reader.onerror = () =>
+      status("O navegador não conseguiu ler o arquivo. Tente novamente.", true);
+    reader.onload = (e) => {
+      try {
+        const wb = XLSX.read(new Uint8Array(e.target.result), {
+          type: "array",
+          cellDates: true,
+        });
+        if (!wb.SheetNames.length)
+          throw new Error("Não encontrei abas na planilha.");
+        const raw = {};
+        wb.SheetNames.forEach((name) => {
+          raw[name] = XLSX.utils.sheet_to_json(wb.Sheets[name], {
+            defval: "",
+            raw: true,
+            blankrows: false,
+          });
+        });
+        state.sheets = {};
+        wb.SheetNames.forEach(
+          (name) => (state.sheets[name] = prepareRows(name, raw[name]))
         );
-
-      if (
-        !searchable &&
-        !alertText.toLocaleLowerCase("pt-BR").includes(query)
-      ) {
-        return false;
+        $("sheetSelect").innerHTML = wb.SheetNames.map(
+          (n) =>
+            `<option value="${esc(n)}">${esc(n)} (${ state.sheets[n].length })</option>`
+        ).join("");
+        [
+          "sheetSelect",
+          "yearFilter",
+          "monthFilter",
+          "searchInput",
+          "alertsOnly",
+          "exportBtn",
+          "resetBtn",
+        ].forEach((id) => ($(id).disabled = false));
+        $("kpiSheets").textContent = wb.SheetNames.length;
+        state.current =
+          wb.SheetNames.find((n) => norm(n) === "EBF") || wb.SheetNames[0];
+        $("sheetSelect").value = state.current;
+        $("searchInput").value = "";
+        $("alertsOnly").checked = false;
+        fillDates();
+        render();
+        const count = Object.values(state.sheets).reduce(
+          (a, b) => a + b.length,
+          0
+        );
+        status(
+          `${file.name}: ${wb.SheetNames.length} abas e ${count.toLocaleString( "pt-BR" )} registros carregados.`
+        );
+      } catch (err) {
+        console.error(err);
+        status(`Erro ao importar: ${err.message || "arquivo inválido."}`, true);
       }
-    }
-
-    return true;
-  });
-
-  state.filteredRows = filtered;
-
-  const totalColumn = findColumn(
-    filtered.length
-      ? filtered
-      : state.sheets[sheetName],
-    [
+    };
+    reader.readAsArrayBuffer(file);
+  }
+  function monthLabel(ym) {
+    if (ym === "SEM_DATA") return "Sem data";
+    const [y, m] = ym.split("-");
+    return `${ [ "Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez", ][Number(m) - 1] || m }/${y}`;
+  }
+  function fillDates() {
+    const rows = state.sheets[state.current] || [];
+    const years = [...new Set(rows.map((r) => r._year))].sort();
+    $("yearFilter").innerHTML =
+      '<option value="ALL">Todos os anos</option>' +
+      years
+        .map(
+          (y) =>
+            `<option value="${esc(y)}">${ y === "SEM_DATA" ? "Sem data" : y }</option>`
+        )
+        .join("");
+    fillMonths();
+  }
+  function fillMonths() {
+    const year = $("yearFilter").value || "ALL";
+    const rows = (state.sheets[state.current] || []).filter(
+      (r) => year === "ALL" || r._year === year
+    );
+    const months = [...new Set(rows.map((r) => r._ym))].sort();
+    $("monthFilter").innerHTML =
+      '<option value="ALL">Todos os meses</option>' +
+      months
+        .map((m) => `<option value="${esc(m)}">${monthLabel(m)}</option>`)
+        .join("");
+  }
+  function getTotalKey(rows) {
+    const sample = rows[0] || state.rows[0] || {};
+    return findKey(sample, [
       "Vlr_Total",
       "VLR_TOTAL",
       "VL C/ IPI",
       "VALOR TOTAL",
-      "TOTAL"
-    ]
-  );
-
-  const total = totalColumn
-    ? filtered.reduce(
-        (sum, row) => sum + parseNumber(row[totalColumn]),
-        0
-      )
-    : 0;
-
-  const alerts = filtered.filter(
-    (row) => Boolean(getRowAlertText(row))
-  ).length;
-
-  $("kpiRows").textContent =
-    filtered.length.toLocaleString("pt-BR");
-
-  $("kpiTotal").textContent = formatBRL(total);
-
-  $("kpiAlerts").textContent =
-    alerts.toLocaleString("pt-BR");
-
-  renderChart(
-    "chart1",
-    chart1Mode.value,
-    chart1Scale.value,
-    "chart1Title",
-    filtered,
-    totalColumn,
-    "chart1"
-  );
-
-  renderChart(
-    "chart2",
-    chart2Mode.value,
-    chart2Scale.value,
-    "chart2Title",
-    filtered,
-    totalColumn,
-    "chart2"
-  );
-
-  renderTable(filtered);
-}
-
-function renderTable(rows) {
-  const container = $("tableContainer");
-  const note = $("tableCountNote");
-
-  if (!rows.length) {
-    note.textContent = "0 linhas";
-
-    container.innerHTML =
-      '<div class="empty-state">' +
-      '<p>Nenhum registro encontrado.</p>' +
-      '<span>Altere os filtros ou importe outra planilha.</span>' +
-      '</div>';
-
-    return;
+      "TOTAL",
+    ]);
   }
-
-  const limit = 500;
-  const visibleRows = rows.slice(0, limit);
-
-  note.textContent =
-    rows.length > limit
-      ? `${limit} de ${rows.length} linhas`
-      : `${rows.length} linhas`;
-
-  const headers = Object.keys(visibleRows[0])
-    .filter((key) => !key.startsWith("_"));
-
-  let html = "<table><thead><tr><th>Divergência / Ação</th>";
-
-  headers.forEach((header) => {
-    html += `<th>${escapeHtml(header)}</th>`;
-  });
-
-  html += "</tr></thead><tbody>";
-
-  visibleRows.forEach((row) => {
-    const alert = getRowAlertText(row);
-
-    html += `<tr class="${alert ? "row-alert" : ""}">`;
-    html += "<td>";
-
-    if (alert) {
-      html +=
-        `<span class="badge-alert">${escapeHtml(alert)}</span><br>`;
-    }
-
-    html +=
-      `<button type="button" class="btn-row-div" ` +
-      `data-rowid="${escapeHtml(row._rowId)}">` +
-      `${row._manualDiv ? "Editar" : "+ Divergência"}` +
-      "</button>";
-
-    html += "</td>";
-
-    headers.forEach((header) => {
-      html += `<td>${escapeHtml(row[header])}</td>`;
-    });
-
-    html += "</tr>";
-  });
-
-  html += "</tbody></table>";
-
-  container.innerHTML = html;
-
-  container.querySelectorAll(".btn-row-div").forEach((button) => {
-    button.addEventListener("click", () => {
-      openDivModal(button.dataset.rowid);
-    });
-  });
-}
-
-function findRowById(rowId) {
-  const sheet = state.currentSheet;
-
-  return sheet && state.sheets[sheet]
-    ? state.sheets[sheet].find(
-        (row) => row._rowId === rowId
+  function render() {
+    const all = state.sheets[state.current] || [];
+    const year = $("yearFilter").value || "ALL",
+      month = $("monthFilter").value || "ALL",
+      q = $("searchInput").value.trim().toLowerCase(),
+      only = $("alertsOnly").checked;
+    const rows = all.filter((r) => {
+      if (year !== "ALL" && r._year !== year) return false;
+      if (month !== "ALL" && r._ym !== month) return false;
+      const a = alertText(r);
+      if (only && !a) return false;
+      if (
+        q &&
+        !Object.entries(r).some(
+          ([k, v]) =>
+            !k.startsWith("_") &&
+            String(v ?? "")
+              .toLowerCase()
+              .includes(q)
+        ) &&
+        !a.toLowerCase().includes(q)
       )
-    : null;
-}
-function openDivModal(rowId) {
-  const row = findRowById(rowId);
-
-  if (!row) return;
-
-  state.editingRowId = rowId;
-
-  const invoice =
-    row["N° Nota Fiscal"] ||
-    row["NF"] ||
-    row["NOTA FISCAL"];
-
-  const code =
-    row["Código"] ||
-    row["CÓDIGO"] ||
-    row["Cód EBF"];
-
-  const supplier =
-    row["Fornecedor"] ||
-    row["FORNECEDOR"] ||
-    row["EMPRESA"];
-
-  const details = [
-    invoice ? `NF: ${invoice}` : "",
-    code ? `Código: ${code}` : "",
-    supplier || ""
-  ].filter(Boolean).join(" • ");
-
-  divModalContext.textContent =
-    details || `Aba: ${state.currentSheet}`;
-
-  const preset = [...divTypeSelect.options]
-    .map((option) => option.value);
-
-  if (row._manualDiv && preset.includes(row._manualDiv)) {
-    divTypeSelect.value = row._manualDiv;
-    customDivInput.value = "";
-    customDivBox.classList.add("hidden");
-
-  } else if (row._manualDiv) {
-    divTypeSelect.value = "OUTRA";
-    customDivInput.value = row._manualDiv;
-    customDivBox.classList.remove("hidden");
-
-  } else {
-    divTypeSelect.value = "MARGEM DE PREÇO";
-    customDivInput.value = "";
-    customDivBox.classList.add("hidden");
+        return false;
+      return true;
+    });
+    state.rows = all;
+    state.filtered = rows;
+    const totalKey = getTotalKey(all),
+      sum = totalKey ? rows.reduce((s, r) => s + num(r[totalKey]), 0) : 0;
+    $("kpiRows").textContent = rows.length.toLocaleString("pt-BR");
+    $("kpiTotal").textContent = money(sum);
+    $("kpiAlerts").textContent = rows
+      .filter((r) => !!alertText(r))
+      .length.toLocaleString("pt-BR");
+    $("tableNote").textContent = `${rows.length.toLocaleString( "pt-BR" )} registros${rows.length > 500 ? " — exibindo os primeiros 500" : ""}`;
+    drawChart("one", $("chart1"), $("chart1Mode").value, rows, totalKey);
+    drawChart("two", $("chart2"), $("chart2Mode").value, rows, totalKey);
+    drawTable(rows);
   }
-
-  divObsInput.value = row._manualObs || "";
-
-  divModal.classList.remove("hidden");
-}
-
-function closeDivModal() {
-  state.editingRowId = null;
-  divModal.classList.add("hidden");
-}
-
-function handleSaveDiv(event) {
-  event.preventDefault();
-
-  const row = findRowById(state.editingRowId);
-
-  if (!row) return;
-
-  let type = divTypeSelect.value;
-
-  if (type === "OUTRA") {
-    type = customDivInput.value.trim().toUpperCase();
-
-    if (!type) {
-      customDivInput.focus();
-
-      customDivInput.setCustomValidity(
-        "Informe o tipo de divergência."
-      );
-
-      customDivInput.reportValidity();
+  function aggregate(rows, mode, totalKey) {
+    const map = {};
+    rows.forEach((r) => {
+      let key;
+      if (mode === "month") key = r._ym || "SEM_DATA";
+      else if (mode === "supplier")
+        key =
+          norm(
+            r[
+              findKey(r, [
+                "Fornecedor",
+                "FORNECEDOR",
+                "EMPRESA",
+                "RAZÃO SOCIAL",
+              ])
+            ]
+          ) || "NÃO INFORMADO";
+      else
+        key =
+          norm(
+            r._manualDiv ||
+              r[
+                findKey(r, [
+                  "Status",
+                  "Conferido Por",
+                  "VISTO CONFERÊNCIA",
+                  "TIPO DE DIVERGÊNCIA",
+                  "UN_Medida",
+                  "UN",
+                ])
+              ]
+          ) || "SEM CATEGORIA";
+      map[key] =
+        (map[key] || 0) +
+        (mode === "month" || mode === "supplier"
+          ? totalKey
+            ? num(r[totalKey])
+            : 1
+          : 1);
+    });
+    return Object.entries(map)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, mode === "supplier" ? 10 : 14);
+  }
+  function drawChart(key, canvas, mode, rows, totalKey) {
+    if (!window.Chart || !canvas) return;
+    if (state.charts[key]) state.charts[key].destroy();
+    const entries = aggregate(rows, mode, totalKey),
+      isMonth = mode === "month",
+      isDoughnut = mode === "category";
+    state.charts[key] = new Chart(canvas, {
+      type: isDoughnut ? "doughnut" : mode === "month" ? "line" : "bar",
+      data: {
+        labels: entries.map((x) => (isMonth ? monthLabel(x[0]) : x[0])),
+        datasets: [
+          {
+            label:
+              totalKey && (mode === "month" || mode === "supplier")
+                ? "Valor (R$)"
+                : "Registros",
+            data: entries.map((x) => x[1]),
+            backgroundColor: isDoughnut
+              ? [
+                  "#38bdf8",
+                  "#34d399",
+                  "#fbbf24",
+                  "#818cf8",
+                  "#f472b6",
+                  "#2dd4bf",
+                  "#fb7185",
+                  "#94a3b8",
+                ]
+              : "#38bdf8",
+            borderColor: "#38bdf8",
+            borderWidth: isDoughnut ? 1 : 2,
+            tension: 0.3,
+            fill: false,
+            borderRadius: mode === "supplier" ? 5 : 0,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        indexAxis: mode === "supplier" ? "y" : "x",
+        plugins: {
+          legend: { display: isDoughnut, labels: { color: "#dbeafe" } },
+          tooltip: {
+            callbacks: {
+              label: (c) =>
+                totalKey && (mode === "month" || mode === "supplier")
+                  ? money(c.raw)
+                  : `${c.raw} registros`,
+            },
+          },
+        },
+        scales: isDoughnut
+          ? {}
+          : {
+              x: { ticks: { color: "#a9bad0" }, grid: { color: "#26364d" } },
+              y: {
+                beginAtZero: true,
+                ticks: { color: "#a9bad0" },
+                grid: { color: "#26364d" },
+              },
+            },
+      },
+    });
+  }
+  function drawTable(rows) {
+    const box = $("tableContainer");
+    if (!rows.length) {
+      box.innerHTML =
+        '<div class="empty">Nenhum registro encontrado para esses filtros.</div>';
       return;
     }
+    const visible = rows.slice(0, 500),
+      headers = Object.keys(visible[0]).filter((k) => !k.startsWith("_"));
+    let html =
+      "<table><thead><tr><th>Alerta / Ação</th>" +
+      headers.map((h) => `<th>${esc(h)}</th>`).join("") +
+      "</tr></thead><tbody>";
+    visible.forEach((r) => {
+      const alert = alertText(r);
+      html += `<tr class="${alert ? "alert-row" : ""}"><td>${ alert ? `<span class="alert-tag">${esc(alert)}</span><br>` : "" }<button class="row-btn" data-id="${esc(r._id)}">${ r._manualDiv ? "Editar" : "＋ Divergência" }</button></td>${headers .map( (h) => `<td>${esc( r[h] instanceof Date ? r[h].toLocaleDateString("pt-BR") : r[h] )}</td>` ) .join("")}</tr>`;
+    });
+    box.innerHTML = html;
+    box
+      .querySelectorAll("[data-id]")
+      .forEach((b) =>
+        b.addEventListener("click", () => openModal(b.dataset.id))
+      );
   }
-
-  customDivInput.setCustomValidity("");
-
-  row._manualDiv = type;
-  row._manualObs = divObsInput.value.trim();
-
-  closeDivModal();
-  renderDashboard();
-
-  setStatus(
-    "Divergência registrada nesta sessão. Exporte os dados para guardar as alterações."
-  );
-}
-
-function handleClearDiv() {
-  const row = findRowById(state.editingRowId);
-
-  if (!row) return;
-
-  row._manualDiv = "";
-  row._manualObs = "";
-
-  closeDivModal();
-  renderDashboard();
-
-  setStatus("Divergência removida desta linha.");
-}
-
-function exportFilteredCsv() {
-  if (!state.filteredRows.length) {
-    setStatus("Não há registros para exportar.", true);
-    return;
-  }
-
-  const rows = state.filteredRows;
-
-  const headers = Object.keys(rows[0])
-    .filter((key) => !key.startsWith("_"));
-
-  const exportHeaders = [
-    ...headers,
-    "DIVERGÊNCIA MANUAL",
-    "OBSERVAÇÃO",
-    "ALERTAS AUTOMÁTICOS"
-  ];
-
-  const csvCell = (value) =>
-    `"${String(value ?? "").replace(/"/g, '""')}"`;
-
-  const lines = [
-    exportHeaders.map(csvCell).join(";"),
-
-    ...rows.map((row) => [
-      ...headers.map((header) => row[header]),
-      row._manualDiv,
-      row._manualObs,
-      row._autoAlerts
-    ].map(csvCell).join(";"))
-  ];
-
-  const blob = new Blob(
-    ["\uFEFF" + lines.join("\r\n")],
-    {
-      type: "text/csv;charset=utf-8;"
+  function openModal(id) {
+    const row = state.rows.find((r) => r._id === id);
+    if (!row) return;
+    state.editing = id;
+    const ref = [
+      row[findKey(row, ["NF", "N° Nota Fiscal", "NOTA FISCAL"])],
+      row[findKey(row, ["Código", "CÓDIGO", "Cód EBF"])],
+      row[findKey(row, ["Fornecedor", "FORNECEDOR"])],
+    ]
+      .filter(Boolean)
+      .join(" • ");
+    $("modalContext").textContent = ref || `Aba: ${state.current}`;
+    const presets = [...$("divType").options].map((o) => o.value);
+    if (row._manualDiv && presets.includes(row._manualDiv)) {
+      $("divType").value = row._manualDiv;
+      $("customType").value = "";
+    } else if (row._manualDiv) {
+      $("divType").value = "OUTRA";
+      $("customType").value = row._manualDiv;
+    } else {
+      $("divType").value = "MARGEM DE PREÇO";
+      $("customType").value = "";
     }
-  );
-
-  const url = URL.createObjectURL(blob);
-
-  const link = document.createElement("a");
-
-  link.href = url;
-
-  link.download =
-    `recebimento_${state.currentSheet || "dados"}_` +
-    `${new Date().toISOString().slice(0, 10)}.csv`;
-
-  document.body.appendChild(link);
-
-  link.click();
-
-  link.remove();
-
-  URL.revokeObjectURL(url);
-
-  setStatus("Arquivo CSV exportado com sucesso.");
-}
-
-/* EVENTOS */
-
-fileInput.addEventListener(
-  "change",
-  handleFileUpload
-);
-
-sheetSelect.addEventListener("change", () => {
-  populateDateFilters(sheetSelect.value);
-  renderDashboard();
-});
-
-yearFilter.addEventListener("change", () => {
-  populateMonthFilter(
-    sheetSelect.value,
-    yearFilter.value
-  );
-
-  renderDashboard();
-});
-
-monthFilter.addEventListener(
-  "change",
-  renderDashboard
-);
-
-searchInput.addEventListener(
-  "input",
-  renderDashboard
-);
-
-onlyAlertsCheck.addEventListener(
-  "change",
-  renderDashboard
-);
-
-exportCsvBtn.addEventListener(
-  "click",
-  exportFilteredCsv
-);
-
-[
-  chart1Mode,
-  chart1Scale,
-  chart2Mode,
-  chart2Scale
-].forEach((element) => {
-  element.addEventListener(
-    "change",
-    renderDashboard
-  );
-});
-
-closeModalBtn.addEventListener(
-  "click",
-  closeDivModal
-);
-
-divModal.addEventListener("click", (event) => {
-  if (event.target === divModal) {
-    closeDivModal();
+    $("customWrap").classList.toggle("hidden", $("divType").value !== "OUTRA");
+    $("observation").value = row._manualObs || "";
+    $("modal").classList.remove("hidden");
   }
-});
-
-divTypeSelect.addEventListener("change", () => {
-  const custom = divTypeSelect.value === "OUTRA";
-
-  customDivBox.classList.toggle(
-    "hidden",
-    !custom
+  function closeModal() {
+    $("modal").classList.add("hidden");
+    state.editing = null;
+  }
+  $("divType").addEventListener("change", () =>
+    $("customWrap").classList.toggle("hidden", $("divType").value !== "OUTRA")
   );
-
-  if (custom) {
-    customDivInput.focus();
+  $("divForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const row = state.rows.find((r) => r._id === state.editing);
+    if (!row) return;
+    let type = $("divType").value;
+    if (type === "OUTRA") type = $("customType").value.trim().toUpperCase();
+    if (!type) {
+      $("customType").focus();
+      $("customType").setCustomValidity("Informe o tipo.");
+      $("customType").reportValidity();
+      return;
+    }
+    $("customType").setCustomValidity("");
+    row._manualDiv = type;
+    row._manualObs = $("observation").value.trim();
+    closeModal();
+    render();
+    status("Divergência registrada. Exporte o CSV para guardar as alterações.");
+  });
+  $("clearDiv").addEventListener("click", () => {
+    const r = state.rows.find((x) => x._id === state.editing);
+    if (r) {
+      r._manualDiv = "";
+      r._manualObs = "";
+    }
+    closeModal();
+    render();
+    status("Divergência removida.");
+  });
+  $("closeModal").addEventListener("click", closeModal);
+  $("modal").addEventListener("click", (e) => {
+    if (e.target === $("modal")) closeModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeModal();
+  });
+  function exportCsv() {
+    const rows = state.filtered;
+    if (!rows.length) {
+      status("Não há registros para exportar.", true);
+      return;
+    }
+    const headers = Object.keys(rows[0]).filter((k) => !k.startsWith("_"));
+    const all = [
+      ...headers,
+      "DIVERGÊNCIA MANUAL",
+      "OBSERVAÇÃO",
+      "ALERTAS AUTOMÁTICOS",
+    ];
+    const cell = (v) => '"' + String(v ?? "").replace(/"/g, '""') + '"';
+    const csv = [
+      all.map(cell).join(";"),
+      ...rows.map((r) =>
+        [...headers.map((h) => r[h]), r._manualDiv, r._manualObs, r._autoAlerts]
+          .map(cell)
+          .join(";")
+      ),
+    ].join("\r\n");
+    const url = URL.createObjectURL(
+      new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" })
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `recebimento_${state.current || "dados"}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status("CSV exportado.");
   }
-});
-
-divForm.addEventListener(
-  "submit",
-  handleSaveDiv
-);
-
-clearDivBtn.addEventListener(
-  "click",
-  handleClearDiv
-);
-
-document.addEventListener("keydown", (event) => {
-  if (
-    event.key === "Escape" &&
-    !divModal.classList.contains("hidden")
-  ) {
-    closeDivModal();
-  }
-});
+  $("fileInput").addEventListener("change", (e) => {
+    handleFile(e.target.files[0]);
+    e.target.value = "";
+  });
+  $("sheetSelect").addEventListener("change", () => {
+    state.current = $("sheetSelect").value;
+    fillDates();
+    render();
+  });
+  $("yearFilter").addEventListener("change", () => {
+    fillMonths();
+    render();
+  });
+  [
+    "monthFilter",
+    "searchInput",
+    "alertsOnly",
+    "chart1Mode",
+    "chart2Mode",
+  ].forEach((id) =>
+    $(id).addEventListener(id === "searchInput" ? "input" : "change", render)
+  );
+  $("exportBtn").addEventListener("click", exportCsv);
+  $("resetBtn").addEventListener("click", () => {
+    state.sheets = {};
+    state.current = "";
+    state.rows = [];
+    state.filtered = [];
+    Object.values(state.charts).forEach((c) => c?.destroy());
+    state.charts = { one: null, two: null };
+    [
+      "sheetSelect",
+      "yearFilter",
+      "monthFilter",
+      "searchInput",
+      "alertsOnly",
+      "exportBtn",
+      "resetBtn",
+    ].forEach((id) => ($(id).disabled = true));
+    $("sheetSelect").innerHTML = '<option value="">Nenhuma</option>';
+    $("yearFilter").innerHTML = '<option value="ALL">Todos</option>';
+    $("monthFilter").innerHTML = '<option value="ALL">Todos</option>';
+    $("kpiSheets").textContent =
+      $("kpiRows").textContent =
+      $("kpiAlerts").textContent =
+        "0";
+    $("kpiTotal").textContent = money(0);
+    $("tableContainer").innerHTML =
+      '<div class="empty">Importe um arquivo .xlsx, .xls ou .csv.</div>';
+    $("tableNote").textContent = "Nenhuma planilha carregada.";
+    status("Dados limpos.");
+  });
+})();
