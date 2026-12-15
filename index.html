@@ -50,21 +50,39 @@
         <strong class="kpi-value accent-green" id="kpiTotal">R$ 0,00</strong>
       </article>
       <article class="kpi-card">
-        <span class="kpi-label">Alertas / Auditoria</span>
+        <span class="kpi-label">Alertas / Divergências</span>
         <strong class="kpi-value accent-amber" id="kpiAlerts">0</strong>
       </article>
     </section>
 
     <section class="charts-grid">
       <article class="panel">
-        <h2 id="chart1Title">Evolução Mensal (Valor por Mês)</h2>
+        <div class="chart-header">
+          <h2 id="chart1Title">Gráfico 1</h2>
+          <select id="chart1Mode" class="mini-select" title="Escolher visualização do Gráfico 1">
+            <option value="month_bar" selected>Mês — Colunas</option>
+            <option value="month_line">Mês — Linha</option>
+            <option value="supplier_bar">Top Fornecedores (Valor)</option>
+            <option value="category_doughnut">Distribuição — Rosca</option>
+            <option value="category_bar">Distribuição — Barras</option>
+          </select>
+        </div>
         <div class="canvas-holder">
           <canvas id="chart1"></canvas>
         </div>
       </article>
 
       <article class="panel">
-        <h2 id="chart2Title">Distribuição por Conferente / Tipo / Status</h2>
+        <div class="chart-header">
+          <h2 id="chart2Title">Gráfico 2</h2>
+          <select id="chart2Mode" class="mini-select" title="Escolher visualização do Gráfico 2">
+            <option value="category_doughnut" selected>Distribuição — Rosca</option>
+            <option value="category_bar">Distribuição — Barras</option>
+            <option value="month_bar">Mês — Colunas</option>
+            <option value="month_line">Mês — Linha</option>
+            <option value="supplier_bar">Top Fornecedores (Valor)</option>
+          </select>
+        </div>
         <div class="canvas-holder">
           <canvas id="chart2"></canvas>
         </div>
@@ -77,7 +95,7 @@
         <div class="table-controls">
           <label class="checkbox-label">
             <input type="checkbox" id="onlyAlertsCheck" disabled />
-            Apenas linhas com alerta
+            Apenas linhas com divergência/alerta
           </label>
           <input type="text" id="searchInput" placeholder="Buscar fornecedor, código, NF, descrição..." disabled />
         </div>
@@ -90,6 +108,44 @@
       </div>
     </section>
   </main>
+
+  <!-- Modal para lançar nova divergência na linha selecionada -->
+  <div id="divModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="divModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="divModalTitle">Registrar Divergência</h3>
+        <button type="button" id="closeModalBtn" class="icon-btn" title="Fechar">&times;</button>
+      </div>
+
+      <p id="divModalContext" class="modal-context"></p>
+
+      <form id="divForm">
+        <label class="field-label" for="divTypeSelect">Tipo de Divergência</label>
+        <select id="divTypeSelect" class="field-input">
+          <option value="MARGEM DE PREÇO">MARGEM DE PREÇO</option>
+          <option value="PEDIDO DE COMPRA">PEDIDO DE COMPRA</option>
+          <option value="SEM PEDIDO DE COMPRA">SEM PEDIDO DE COMPRA</option>
+          <option value="AGUARDANDO PEDIDO ADICIONAL">AGUARDANDO PEDIDO ADICIONAL</option>
+          <option value="VALOR UNITÁRIO">VALOR UNITÁRIO</option>
+          <option value="QUANTIDADE DIVERGENTE">QUANTIDADE DIVERGENTE</option>
+          <option value="OUTRA">Outra (digitar manualmente)...</option>
+        </select>
+
+        <div id="customDivBox" class="hidden">
+          <label class="field-label" for="customDivInput">Digite o Tipo de Divergência</label>
+          <input type="text" id="customDivInput" class="field-input" placeholder="Ex.: NF EMITIDA ERRADA" />
+        </div>
+
+        <label class="field-label" for="divObsInput">Observação (opcional)</label>
+        <input type="text" id="divObsInput" class="field-input" placeholder="Ex.: Aguardando retorno do compras..." />
+
+        <div class="modal-actions">
+          <button type="button" id="clearDivBtn" class="btn btn-secondary">Limpar Divergência</button>
+          <button type="submit" class="btn btn-primary">Salvar na Linha</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <script src="app.js"></script>
 </body>
