@@ -12,15 +12,15 @@
   <header class="topbar">
     <div class="title-group">
       <h1>Controle de Recebimento — Dashboard Automático</h1>
-      <p id="statusText">Clique em "Importar Planilha (.xlsx)" para carregar todas as abas.</p>
+      <p id="statusText">Clica em "Importar Planilha (.xlsx)" para carregar todas as abas.</p>
     </div>
 
     <div class="toolbar">
       <label for="fileInput" class="btn btn-primary">Importar Planilha (.xlsx)</label>
-      <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" />
+      <input type="file" id="fileInput" class="sr-file-input" accept=".xlsx,.xls,.csv" />
 
       <select id="sheetSelect" disabled title="Selecionar aba">
-        <option value="">Aguardando arquivo...</option>
+        <option value="">Aguardando ficheiro...</option>
       </select>
 
       <select id="yearFilter" disabled title="Filtrar por ano">
@@ -42,7 +42,7 @@
         <strong class="kpi-value" id="kpiSheets">0</strong>
       </article>
       <article class="kpi-card">
-        <span class="kpi-label">Registros Filtrados</span>
+        <span class="kpi-label">Registos Filtrados</span>
         <strong class="kpi-value" id="kpiRows">0</strong>
       </article>
       <article class="kpi-card">
@@ -59,13 +59,19 @@
       <article class="panel">
         <div class="chart-header">
           <h2 id="chart1Title">Gráfico 1</h2>
-          <select id="chart1Mode" class="mini-select" title="Escolher visualização do Gráfico 1">
-            <option value="month_bar" selected>Mês — Colunas</option>
-            <option value="month_line">Mês — Linha</option>
-            <option value="supplier_bar">Top Fornecedores (Valor)</option>
-            <option value="category_doughnut">Distribuição — Rosca</option>
-            <option value="category_bar">Distribuição — Barras</option>
-          </select>
+          <div class="chart-controls">
+            <select id="chart1Mode" class="mini-select" title="Tipo do Gráfico 1">
+              <option value="month_bar" selected>Mês — Colunas</option>
+              <option value="month_line">Mês — Linha</option>
+              <option value="supplier_bar">Top Fornecedores (Valor)</option>
+              <option value="category_doughnut">Distribuição — Rosca</option>
+              <option value="category_bar">Distribuição — Barras</option>
+            </select>
+            <select id="chart1Scale" class="mini-select" title="Escala do Gráfico 1">
+              <option value="normal" selected>Escala normal</option>
+              <option value="cap_p90">Ajustar picos extremos</option>
+            </select>
+          </div>
         </div>
         <div class="canvas-holder">
           <canvas id="chart1"></canvas>
@@ -75,13 +81,19 @@
       <article class="panel">
         <div class="chart-header">
           <h2 id="chart2Title">Gráfico 2</h2>
-          <select id="chart2Mode" class="mini-select" title="Escolher visualização do Gráfico 2">
-            <option value="category_doughnut" selected>Distribuição — Rosca</option>
-            <option value="category_bar">Distribuição — Barras</option>
-            <option value="month_bar">Mês — Colunas</option>
-            <option value="month_line">Mês — Linha</option>
-            <option value="supplier_bar">Top Fornecedores (Valor)</option>
-          </select>
+          <div class="chart-controls">
+            <select id="chart2Mode" class="mini-select" title="Tipo do Gráfico 2">
+              <option value="category_doughnut" selected>Distribuição — Rosca</option>
+              <option value="category_bar">Distribuição — Barras</option>
+              <option value="month_bar">Mês — Colunas</option>
+              <option value="month_line">Mês — Linha</option>
+              <option value="supplier_bar">Top Fornecedores (Valor)</option>
+            </select>
+            <select id="chart2Scale" class="mini-select" title="Escala do Gráfico 2">
+              <option value="normal" selected>Escala normal</option>
+              <option value="cap_p90">Ajustar picos extremos</option>
+            </select>
+          </div>
         </div>
         <div class="canvas-holder">
           <canvas id="chart2"></canvas>
@@ -91,7 +103,7 @@
 
     <section class="panel table-panel">
       <div class="table-toolbar">
-        <h2>Registros da Aba Selecionada <small id="tableCountNote"></small></h2>
+        <h2>Registos da Aba Selecionada <small id="tableCountNote"></small></h2>
         <div class="table-controls">
           <label class="checkbox-label">
             <input type="checkbox" id="onlyAlertsCheck" disabled />
@@ -103,7 +115,7 @@
 
       <div class="table-wrapper" id="tableContainer">
         <div class="empty-state">
-          Nenhuma planilha carregada. Clique em <strong>Importar Planilha (.xlsx)</strong> para começar.
+          Nenhuma planilha carregada. Clica em <strong>Importar Planilha (.xlsx)</strong> para começar.
         </div>
       </div>
     </section>
@@ -113,7 +125,7 @@
   <div id="divModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="divModalTitle">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="divModalTitle">Registrar Divergência</h3>
+        <h3 id="divModalTitle">Registar Divergência</h3>
         <button type="button" id="closeModalBtn" class="icon-btn" title="Fechar">&times;</button>
       </div>
 
@@ -132,7 +144,7 @@
         </select>
 
         <div id="customDivBox" class="hidden">
-          <label class="field-label" for="customDivInput">Digite o Tipo de Divergência</label>
+          <label class="field-label" for="customDivInput">Escreve o Tipo de Divergência</label>
           <input type="text" id="customDivInput" class="field-input" placeholder="Ex.: NF EMITIDA ERRADA" />
         </div>
 
@@ -141,7 +153,7 @@
 
         <div class="modal-actions">
           <button type="button" id="clearDivBtn" class="btn btn-secondary">Limpar Divergência</button>
-          <button type="submit" class="btn btn-primary">Salvar na Linha</button>
+          <button type="submit" class="btn btn-primary">Guardar na Linha</button>
         </div>
       </form>
     </div>
