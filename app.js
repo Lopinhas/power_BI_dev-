@@ -1,8 +1,9 @@
 const state = {
-  sheets: {},
-  bmpPrices: {},
+  sheets: {},          // { nomeAba: [ { ...colunas, _rowId, _ano, _ym, _autoAlerts, _manualDiv, _manualObs } ] }
+  bmpPrices: {},       // { codigo: vlUnit }
   currentSheet: null,
   filteredRows: [],
+  editingRowId: null,
   chart1: null,
   chart2: null
 };
@@ -15,6 +16,20 @@ const searchInput = document.getElementById("searchInput");
 const onlyAlertsCheck = document.getElementById("onlyAlertsCheck");
 const exportCsvBtn = document.getElementById("exportCsvBtn");
 const statusText = document.getElementById("statusText");
+
+const chart1Mode = document.getElementById("chart1Mode");
+const chart2Mode = document.getElementById("chart2Mode");
+
+// Modal de divergência
+const divModal = document.getElementById("divModal");
+const closeModalBtn = document.getElementById("closeModalBtn");
+const divForm = document.getElementById("divForm");
+const divTypeSelect = document.getElementById("divTypeSelect");
+const customDivBox = document.getElementById("customDivBox");
+const customDivInput = document.getElementById("customDivInput");
+const divObsInput = document.getElementById("divObsInput");
+const clearDivBtn = document.getElementById("clearDivBtn");
+const divModalContext = document.getElementById("divModalContext");
 
 fileInput.addEventListener("change", handleFileUpload);
 sheetSelect.addEventListener("change", () => {
@@ -29,6 +44,20 @@ monthFilter.addEventListener("change", renderDashboard);
 searchInput.addEventListener("input", renderDashboard);
 onlyAlertsCheck.addEventListener("change", renderDashboard);
 exportCsvBtn.addEventListener("click", exportFilteredCsv);
+
+chart1Mode.addEventListener("change", renderDashboard);
+chart2Mode.addEventListener("change", renderDashboard);
+
+// Eventos do modal de divergência
+closeModalBtn.addEventListener("click", closeDivModal);
+divModal.addEventListener("click", (e) => {
+  if (e.target === divModal) closeDivModal();
+});
+divTypeSelect.addEventListener("change", () => {
+  customDivBox.classList.toggle("hidden", divTypeSelect.value !== "OUTRA");
+});
+divForm.addEventListener("submit", handleSaveDiv);
+clearDivBtn.addEventListener("click", handleClearDiv);
 
 function handleFileUpload(event) {
   const file = event.target.files[0];
@@ -117,7 +146,6 @@ function extractYearMonth(val) {
 
   const str = String(val).trim();
 
-  // Formato ISO ou AAAA-MM-DD
   const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
   if (isoMatch) {
     const y = parseInt(isoMatch[1], 10);
@@ -125,7 +153,6 @@ function extractYearMonth(val) {
     return { year: y, month: m, ym: `${y}-${m}` };
   }
 
-  // Formato BR DD/MM/AAAA
   const brMatch = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
   if (brMatch) {
     const y = parseInt(brMatch[3], 10);
@@ -143,14 +170,29 @@ function formatDateCell(val) {
   return val;
 }
 
+function getRowAlertText(row) {
+  const parts = [];
+  if (row._manualDiv) {
+    parts.push(row._manualObs ? `${row._manualDiv} (${row._manualObs})` : row._manualDiv);
+  }
+  if (row._autoAlerts) {
+    parts.push(row._autoAlerts);
+  }
+  return parts.join(" | ");
+}
+
 function enrichRows(sheetName, rows) {
-  return rows.map((rawRow) => {
+  return rows.map((rawRow, idx) => {
     const cleanRow = {};
     Object.keys(rawRow).forEach((k) => {
       cleanRow[k.trim()] = formatDateCell(rawRow[k]);
     });
 
-    const rawDate = rawRow["Data Entrada"] ?? rawRow["DT_REC"] ?? rawRow["DATA DO RECEBIMENTO"] ?? rawRow["DATA EMISSÃO"];
+    const rawDate =
+      rawRow["Data Entrada"] ??
+      rawRow["DT_REC"] ??
+      rawRow["DATA DO RECEBIMENTO"] ??
+      rawRow["DATA EMISSÃO"];
     const { year, ym } = extractYearMonth(rawDate);
 
     const alerts = [];
@@ -181,9 +223,12 @@ function enrichRows(sheetName, rows) {
 
     return {
       ...cleanRow,
+      _rowId: `${sheetName}_${idx}`,
       _ano: year ? String(year) : "SEM_DATA",
       _ym: ym,
-      _auditoria: alerts.join(" | ")
+      _autoAlerts: alerts.join(" | "),
+      _manualDiv: "",
+      _manualObs: ""
     };
   });
 }
@@ -256,12 +301,14 @@ function renderDashboard() {
   const filtered = state.sheets[sheetName].filter((row) => {
     if (selectedYear !== "ALL" && row._ano !== selectedYear) return false;
     if (selectedMonth !== "ALL" && row._ym !== selectedMonth) return false;
-    if (onlyAlerts && !row._auditoria) return false;
+    const alertText = getRowAlertText(row);
+    if (onlyAlerts && !alertText) return false;
     if (query) {
-      const match = Object.entries(row).some(([k, v]) => {
-        if (k.startsWith("_")) return false;
-        return String(v).toLowerCase().includes(query);
-      });
+      const match =
+        Object.entries(row).some(([k, v]) => {
+          if (k.startsWith("_")) return false;
+          return String(v).toLowerCase().includes(query);
+        }) || alertText.toLowerCase().includes(query);
       if (!match) return false;
     }
     return true;
@@ -273,87 +320,134 @@ function renderDashboard() {
   const sumTotal = totalCol
     ? filtered.reduce((acc, r) => acc + parseNumber(r[totalCol]), 0)
     : 0;
-  const alertCount = filtered.filter((r) => Boolean(r._auditoria)).length;
+  const alertCount = filtered.filter((r) => Boolean(getRowAlertText(r))).length;
 
   document.getElementById("kpiRows").textContent = filtered.length.toLocaleString("pt-BR");
   document.getElementById("kpiTotal").textContent = formatBRL(sumTotal);
   document.getElementById("kpiAlerts").textContent = alertCount.toLocaleString("pt-BR");
 
-  renderCharts(filtered, totalCol);
+  renderChartByMode("chart1", chart1Mode.value, "chart1Title", filtered, totalCol, "chart1");
+  renderChartByMode("chart2", chart2Mode.value, "chart2Title", filtered, totalCol, "chart2");
   renderTable(filtered);
 }
 
-function renderCharts(rows, totalCol) {
-  // Gráfico 1: Separado por mês (AAAA-MM) em ordem cronológica
-  const monthlyMap = {};
+function buildChartConfig(mode, rows, totalCol) {
+  if (mode === "month_bar" || mode === "month_line") {
+    const monthlyMap = {};
+    rows.forEach((r) => {
+      const key = r._ym || "SEM_DATA";
+      monthlyMap[key] = (monthlyMap[key] || 0) + (totalCol ? parseNumber(r[totalCol]) : 1);
+    });
+    const sorted = Object.keys(monthlyMap).sort();
+    return {
+      title: totalCol ? `Valor por Mês (${totalCol})` : "Registros por Mês",
+      type: mode === "month_line" ? "line" : "bar",
+      horizontal: false,
+      labels: sorted.map((ym) => (ym === "SEM_DATA" ? "Sem data" : formatMonthLabel(ym))),
+      values: sorted.map((ym) => monthlyMap[ym])
+    };
+  }
+
+  if (mode === "supplier_bar") {
+    const supCol = findColumn(rows, ["Fornecedor", "FORNECEDOR", "EMPRESA"]);
+    const agg = {};
+    rows.forEach((r) => {
+      const k = supCol ? (normalizeText(r[supCol]) || "NÃO INFORMADO") : (r._ym || "SEM_DATA");
+      agg[k] = (agg[k] || 0) + (totalCol ? parseNumber(r[totalCol]) : 1);
+    });
+    const top = Object.entries(agg).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    return {
+      title: totalCol ? "Top 8 Fornecedores por Valor" : "Top 8 Fornecedores (Qtd.)",
+      type: "bar",
+      horizontal: true,
+      labels: top.map((x) => x[0]),
+      values: top.map((x) => x[1])
+    };
+  }
+
+  // category_doughnut ou category_bar: inclui divergências lançadas manualmente, tipo de divergência, conferente ou status
+  const grpCol = findColumn(rows, [
+    "TIPO DE DIVERGÊNCIA",
+    "Conferido Por",
+    "VISTO CONFERÊNCIA",
+    "Status",
+    "UN_Medida",
+    "UN"
+  ]);
+  const agg = {};
   rows.forEach((r) => {
-    const key = r._ym || "SEM_DATA";
-    monthlyMap[key] = (monthlyMap[key] || 0) + (totalCol ? parseNumber(r[totalCol]) : 1);
+    const k =
+      normalizeText(r._manualDiv) ||
+      (grpCol ? normalizeText(r[grpCol]) : "") ||
+      "SEM CATEGORIA";
+    agg[k] = (agg[k] || 0) + 1;
   });
+  const top = Object.entries(agg).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const isDoughnut = mode === "category_doughnut";
 
-  const sortedMonths = Object.keys(monthlyMap).sort();
-  const monthLabels = sortedMonths.map((ym) => (ym === "SEM_DATA" ? "Sem data" : formatMonthLabel(ym)));
-  const monthValues = sortedMonths.map((ym) => monthlyMap[ym]);
+  return {
+    title: grpCol ? `Distribuição — ${grpCol} / Divergências` : "Distribuição por Divergências",
+    type: isDoughnut ? "doughnut" : "bar",
+    horizontal: false,
+    labels: top.map((x) => x[0]),
+    values: top.map((x) => x[1])
+  };
+}
 
-  document.getElementById("chart1Title").textContent = totalCol
-    ? `Valor por Mês (${totalCol})`
-    : "Quantidade de Registros por Mês";
+function renderChartByMode(canvasId, mode, titleId, rows, totalCol, stateKey) {
+  const cfg = buildChartConfig(mode, rows, totalCol);
+  document.getElementById(titleId).textContent = cfg.title;
 
-  // Gráfico 2: Distribuição por categoria / conferente / tipo
-  const grpCol = findColumn(rows, ["TIPO DE DIVERGÊNCIA", "Conferido Por", "VISTO CONFERÊNCIA", "Status", "UN_Medida", "UN"]);
-  const map2 = {};
-  rows.forEach((r) => {
-    const k2 = grpCol ? (normalizeText(r[grpCol]) || "NÃO INFORMADO") : (r._ym || "SEM_DATA");
-    map2[k2] = (map2[k2] || 0) + 1;
-  });
-  const top2 = Object.entries(map2).sort((a, b) => b[1] - a[1]).slice(0, 7);
+  if (state[stateKey]) {
+    state[stateKey].destroy();
+  }
 
-  if (state.chart1) state.chart1.destroy();
-  if (state.chart2) state.chart2.destroy();
+  const palette = [
+    "#38bdf8", "#22c55e", "#f59e0b", "#a855f7",
+    "#ec4899", "#14b8a6", "#f97316", "#64748b"
+  ];
 
-  state.chart1 = new Chart(document.getElementById("chart1"), {
-    type: "bar",
+  const ctx = document.getElementById(canvasId);
+  const isDoughnut = cfg.type === "doughnut";
+
+  state[stateKey] = new Chart(ctx, {
+    type: cfg.type,
     data: {
-      labels: monthLabels,
+      labels: cfg.labels,
       datasets: [{
-        label: totalCol ? "Valor (R$)" : "Registros",
-        data: monthValues,
-        backgroundColor: "#38bdf8",
-        borderRadius: 6
+        label: cfg.title,
+        data: cfg.values,
+        backgroundColor: isDoughnut ? palette : "#38bdf8",
+        borderColor: cfg.type === "line" ? "#38bdf8" : "#0f172a",
+        borderWidth: cfg.type === "line" ? 2.5 : isDoughnut ? 0 : 1,
+        borderRadius: cfg.type === "bar" ? 6 : 0,
+        tension: 0.25,
+        fill: false
       }]
     },
     options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: {
-        legend: { display: false }
-      },
-      scales: {
-        x: { ticks: { color: "#f1f5f9" }, grid: { display: false } },
-        y: { ticks: { color: "#94a3b8" }, grid: { color: "#26334d" } }
-      }
-    }
-  });
-
-  state.chart2 = new Chart(document.getElementById("chart2"), {
-    type: "doughnut",
-    data: {
-      labels: top2.map((i) => i[0]),
-      datasets: [{
-        data: top2.map((i) => i[1]),
-        backgroundColor: ["#38bdf8", "#22c55e", "#f59e0b", "#a855f7", "#ec4899", "#14b8a6", "#64748b"],
-        borderWidth: 0
-      }]
-    },
-    options: {
+      indexAxis: cfg.horizontal ? "y" : "x",
       responsive: true,
       maintainAspectRatio: false,
       plugins: {
         legend: {
+          display: isDoughnut,
           position: "right",
           labels: { color: "#f1f5f9", boxWidth: 12, font: { size: 11 } }
         }
-      }
+      },
+      scales: isDoughnut
+        ? {}
+        : {
+            x: {
+              ticks: { color: cfg.horizontal ? "#94a3b8" : "#f1f5f9", font: { size: 11 } },
+              grid: { color: cfg.horizontal ? "#26334d" : "transparent" }
+            },
+            y: {
+              ticks: { color: cfg.horizontal ? "#f1f5f9" : "#94a3b8", font: { size: 11 } },
+              grid: { color: cfg.horizontal ? "transparent" : "#26334d" }
+            }
+          }
     }
   });
 }
@@ -370,22 +464,28 @@ function renderTable(rows) {
 
   const limit = 250;
   const slice = rows.slice(0, limit);
-  note.textContent = rows.length > limit
-    ? `(exibindo ${limit} de ${rows.length} linhas)`
-    : `(${rows.length} linhas)`;
+  note.textContent =
+    rows.length > limit
+      ? `(exibindo ${limit} de ${rows.length} linhas)`
+      : `(${rows.length} linhas)`;
 
   const headers = Object.keys(slice[0]).filter((k) => !k.startsWith("_"));
 
-  let html = "<table><thead><tr><th>Auditoria</th>";
+  let html = "<table><thead><tr><th>Ação / Divergência</th>";
   headers.forEach((h) => {
     html += `<th>${escapeHtml(h)}</th>`;
   });
   html += "</tr></thead><tbody>";
 
   slice.forEach((row) => {
-    const hasAlert = Boolean(row._auditoria);
-    html += `<tr class="${hasAlert ? "row-alert" : ""}">`;
-    html += `<td>${hasAlert ? `<span class="badge-alert">${escapeHtml(row._auditoria)}</span>` : "OK"}</td>`;
+    const alertText = getRowAlertText(row);
+    html += `<tr class="${alertText ? "row-alert" : ""}">`;
+    html += `<td>`;
+    if (alertText) {
+      html += `<span class="badge-alert">${escapeHtml(alertText)}</span>`;
+    }
+    html += `<button type="button" class="btn-row-div" data-rowid="${escapeHtml(row._rowId)}">+ Divergência</button>`;
+    html += `</td>`;
     headers.forEach((h) => {
       html += `<td>${escapeHtml(row[h])}</td>`;
     });
@@ -394,12 +494,99 @@ function renderTable(rows) {
 
   html += "</tbody></table>";
   container.innerHTML = html;
+
+  container.querySelectorAll(".btn-row-div").forEach((btn) => {
+    btn.addEventListener("click", () => openDivModal(btn.dataset.rowid));
+  });
+}
+
+function findRowById(rowId) {
+  const sheetName = state.currentSheet;
+  if (!sheetName || !state.sheets[sheetName]) return null;
+  return state.sheets[sheetName].find((r) => r._rowId === rowId) || null;
+}
+
+function openDivModal(rowId) {
+  const row = findRowById(rowId);
+  if (!row) return;
+
+  state.editingRowId = rowId;
+
+  const refInfo = [
+    row["N° Nota Fiscal"] || row["NF"] ? `NF: ${row["N° Nota Fiscal"] || row["NF"]}` : "",
+    row["Código"] || row["CÓDIGO"] ? `Cód: ${row["Código"] || row["CÓDIGO"]}` : "",
+    row["Fornecedor"] || row["FORNECEDOR"] || ""
+  ]
+    .filter(Boolean)
+    .join(" • ");
+
+  divModalContext.textContent = refInfo ? `Linha: ${refInfo}` : `Aba: ${state.currentSheet}`;
+
+  const presetValues = [...divTypeSelect.options].map((o) => o.value).filter((v) => v !== "OUTRA");
+  if (row._manualDiv && presetValues.includes(row._manualDiv)) {
+    divTypeSelect.value = row._manualDiv;
+    customDivBox.classList.add("hidden");
+    customDivInput.value = "";
+  } else if (row._manualDiv) {
+    divTypeSelect.value = "OUTRA";
+    customDivBox.classList.remove("hidden");
+    customDivInput.value = row._manualDiv;
+  } else {
+    divTypeSelect.value = "MARGEM DE PREÇO";
+    customDivBox.classList.add("hidden");
+    customDivInput.value = "";
+  }
+
+  divObsInput.value = row._manualObs || "";
+  divModal.classList.remove("hidden");
+}
+
+function closeDivModal() {
+  state.editingRowId = null;
+  divModal.classList.add("hidden");
+}
+
+function handleSaveDiv(e) {
+  e.preventDefault();
+  const row = findRowById(state.editingRowId);
+  if (!row) return;
+
+  const chosenType =
+    divTypeSelect.value === "OUTRA"
+      ? normalizeText(customDivInput.value)
+      : normalizeText(divTypeSelect.value);
+
+  if (!chosenType) {
+    customDivInput.focus();
+    return;
+  }
+
+  row._manualDiv = chosenType;
+  row._manualObs = divObsInput.value.trim();
+
+  closeDivModal();
+  renderDashboard();
+}
+
+function handleClearDiv() {
+  const row = findRowById(state.editingRowId);
+  if (!row) return;
+
+  row._manualDiv = "";
+  row._manualObs = "";
+
+  closeDivModal();
+  renderDashboard();
 }
 
 function exportFilteredCsv() {
   if (!state.filteredRows.length) return;
   const cleanRows = state.filteredRows.map((row) => {
-    const out = { Auditoria: row._auditoria || "OK" };
+    const out = {
+      Divergencia_Registrada: row._manualDiv || "",
+      Observacao_Divergencia: row._manualObs || "",
+      Alertas_Automaticos: row._autoAlerts || ""
+    };
     Object.keys(row).forEach((k) => {
       if (!k.startsWith("_")) out[k] = row[k];
     });
