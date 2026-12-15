@@ -1,6 +1,6 @@
 const state = {
-  sheets: {},          // { nomeAba: [ { ...colunas, _rowId, _ano, _ym, _autoAlerts, _manualDiv, _manualObs } ] }
-  bmpPrices: {},       // { codigo: vlUnit }
+  sheets: {},
+  bmpPrices: {},
   currentSheet: null,
   filteredRows: [],
   editingRowId: null,
@@ -18,7 +18,9 @@ const exportCsvBtn = document.getElementById("exportCsvBtn");
 const statusText = document.getElementById("statusText");
 
 const chart1Mode = document.getElementById("chart1Mode");
+const chart1Scale = document.getElementById("chart1Scale");
 const chart2Mode = document.getElementById("chart2Mode");
+const chart2Scale = document.getElementById("chart2Scale");
 
 // Modal de divergência
 const divModal = document.getElementById("divModal");
@@ -46,9 +48,10 @@ onlyAlertsCheck.addEventListener("change", renderDashboard);
 exportCsvBtn.addEventListener("click", exportFilteredCsv);
 
 chart1Mode.addEventListener("change", renderDashboard);
+chart1Scale.addEventListener("change", renderDashboard);
 chart2Mode.addEventListener("change", renderDashboard);
+chart2Scale.addEventListener("change", renderDashboard);
 
-// Eventos do modal de divergência
 closeModalBtn.addEventListener("click", closeDivModal);
 divModal.addEventListener("click", (e) => {
   if (e.target === divModal) closeDivModal();
@@ -288,6 +291,15 @@ function formatBRL(num) {
   return num.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
+function applyVisualScale(values, scaleMode) {
+  if (scaleMode !== "cap_p90" || !values.length) return values;
+  const positives = values.filter((v) => v > 0).sort((a, b) => a - b);
+  if (positives.length < 3) return values;
+  const mid = positives[Math.floor(positives.length / 2)];
+  const cap = mid * 3;
+  return values.map((v) => (v > cap ? cap : v));
+}
+
 function renderDashboard() {
   const sheetName = sheetSelect.value;
   if (!sheetName || !state.sheets[sheetName]) return;
@@ -326,8 +338,8 @@ function renderDashboard() {
   document.getElementById("kpiTotal").textContent = formatBRL(sumTotal);
   document.getElementById("kpiAlerts").textContent = alertCount.toLocaleString("pt-BR");
 
-  renderChartByMode("chart1", chart1Mode.value, "chart1Title", filtered, totalCol, "chart1");
-  renderChartByMode("chart2", chart2Mode.value, "chart2Title", filtered, totalCol, "chart2");
+  renderChartByMode("chart1", chart1Mode.value, chart1Scale.value, "chart1Title", filtered, totalCol, "chart1");
+  renderChartByMode("chart2", chart2Mode.value, chart2Scale.value, "chart2Title", filtered, totalCol, "chart2");
   renderTable(filtered);
 }
 
@@ -340,7 +352,7 @@ function buildChartConfig(mode, rows, totalCol) {
     });
     const sorted = Object.keys(monthlyMap).sort();
     return {
-      title: totalCol ? `Valor por Mês (${totalCol})` : "Registros por Mês",
+      title: totalCol ? `Valor por Mês (${totalCol})` : "Registos por Mês",
       type: mode === "month_line" ? "line" : "bar",
       horizontal: false,
       labels: sorted.map((ym) => (ym === "SEM_DATA" ? "Sem data" : formatMonthLabel(ym))),
@@ -365,7 +377,6 @@ function buildChartConfig(mode, rows, totalCol) {
     };
   }
 
-  // category_doughnut ou category_bar: inclui divergências lançadas manualmente, tipo de divergência, conferente ou status
   const grpCol = findColumn(rows, [
     "TIPO DE DIVERGÊNCIA",
     "Conferido Por",
@@ -394,9 +405,13 @@ function buildChartConfig(mode, rows, totalCol) {
   };
 }
 
-function renderChartByMode(canvasId, mode, titleId, rows, totalCol, stateKey) {
+function renderChartByMode(canvasId, mode, scaleMode, titleId, rows, totalCol, stateKey) {
   const cfg = buildChartConfig(mode, rows, totalCol);
-  document.getElementById(titleId).textContent = cfg.title;
+  const realValues = cfg.values;
+  const visualValues = applyVisualScale(realValues, scaleMode);
+  const suffix = scaleMode === "cap_p90" ? " (pico ajustado)" : "";
+
+  document.getElementById(titleId).textContent = cfg.title + suffix;
 
   if (state[stateKey]) {
     state[stateKey].destroy();
@@ -416,7 +431,7 @@ function renderChartByMode(canvasId, mode, titleId, rows, totalCol, stateKey) {
       labels: cfg.labels,
       datasets: [{
         label: cfg.title,
-        data: cfg.values,
+        data: visualValues,
         backgroundColor: isDoughnut ? palette : "#38bdf8",
         borderColor: cfg.type === "line" ? "#38bdf8" : "#0f172a",
         borderWidth: cfg.type === "line" ? 2.5 : isDoughnut ? 0 : 1,
@@ -434,17 +449,45 @@ function renderChartByMode(canvasId, mode, titleId, rows, totalCol, stateKey) {
           display: isDoughnut,
           position: "right",
           labels: { color: "#f1f5f9", boxWidth: 12, font: { size: 11 } }
+        },
+        tooltip: {
+          callbacks: {
+            label: (context) => {
+              const actual = realValues[context.dataIndex] ?? 0;
+              const wasCapped = visualValues[context.dataIndex] !== actual;
+              const formatted = totalCol
+                ? formatBRL(actual)
+                : actual.toLocaleString("pt-BR");
+              return wasCapped
+                ? `Valor real: ${formatted} (teto visual aplicado)`
+                : `${context.dataset.label}: ${formatted}`;
+            }
+          }
         }
       },
       scales: isDoughnut
         ? {}
         : {
             x: {
-              ticks: { color: cfg.horizontal ? "#94a3b8" : "#f1f5f9", font: { size: 11 } },
+              ticks: {
+                color: cfg.horizontal ? "#94a3b8" : "#f1f5f9",
+                font: { size: 10 },
+                maxRotation: 35,
+                minRotation: 0
+              },
               grid: { color: cfg.horizontal ? "#26334d" : "transparent" }
             },
             y: {
-              ticks: { color: cfg.horizontal ? "#f1f5f9" : "#94a3b8", font: { size: 11 } },
+              ticks: {
+                color: cfg.horizontal ? "#f1f5f9" : "#94a3b8",
+                font: { size: 10 },
+                callback: (v) => {
+                  if (cfg.horizontal || !totalCol) return v;
+                  if (v >= 1e6) return `R$ ${(v / 1e6).toFixed(1)}M`;
+                  if (v >= 1e3) return `R$ ${(v / 1e3).toFixed(0)}k`;
+                  return `R$ ${v}`;
+                }
+              },
               grid: { color: cfg.horizontal ? "transparent" : "#26334d" }
             }
           }
@@ -458,7 +501,7 @@ function renderTable(rows) {
 
   if (!rows.length) {
     note.textContent = "";
-    container.innerHTML = `<div class="empty-state">Nenhum registro encontrado com os filtros aplicados.</div>`;
+    container.innerHTML = `<div class="empty-state">Nenhum registo encontrado com os filtros aplicados.</div>`;
     return;
   }
 
@@ -466,7 +509,7 @@ function renderTable(rows) {
   const slice = rows.slice(0, limit);
   note.textContent =
     rows.length > limit
-      ? `(exibindo ${limit} de ${rows.length} linhas)`
+      ? `(a mostrar ${limit} de ${rows.length} linhas)`
       : `(${rows.length} linhas)`;
 
   const headers = Object.keys(slice[0]).filter((k) => !k.startsWith("_"));
@@ -566,43 +609,3 @@ function handleSaveDiv(e) {
 
   closeDivModal();
   renderDashboard();
-}
-
-function handleClearDiv() {
-  const row = findRowById(state.editingRowId);
-  if (!row) return;
-
-  row._manualDiv = "";
-  row._manualObs = "";
-
-  closeDivModal();
-  renderDashboard();
-}
-
-function exportFilteredCsv() {
-  if (!state.filteredRows.length) return;
-  const cleanRows = state.filteredRows.map((row) => {
-    const out = {
-      Divergencia_Registrada: row._manualDiv || "",
-      Observacao_Divergencia: row._manualObs || "",
-      Alertas_Automaticos: row._autoAlerts || ""
-    };
-    Object.keys(row).forEach((k) => {
-      if (!k.startsWith("_")) out[k] = row[k];
-    });
-    return out;
-  });
-
-  const ws = XLSX.utils.json_to_sheet(cleanRows);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, state.currentSheet || "Dados");
-  XLSX.writeFile(wb, `export_${state.currentSheet || "recebimento"}.csv`, { bookType: "csv" });
-}
-
-function escapeHtml(value) {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
