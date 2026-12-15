@@ -1,152 +1,413 @@
-<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Controle de Recebimento — Painel BI Web</title>
-  <link rel="stylesheet" href="style.css" />
-  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-</head>
-<body>
-  <header class="topbar">
-    <div class="title-group">
-      <h1>Controle de Recebimento — Dashboard Automático</h1>
-      <p id="statusText">Clique em "Importar Planilha (.xlsx)" para carregar todas as abas.</p>
-    </div>
+:root {
+  --bg: #0b1120;
+  --surface: #131c31;
+  --surface-alt: #0f172a;
+  --border: #26334d;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --primary: #38bdf8;
+  --primary-hover: #0ea5e9;
+  --green: #22c55e;
+  --amber: #f59e0b;
+  --red-bg: rgba(239, 68, 68, 0.14);
+}
 
-    <div class="toolbar">
-      <label for="fileInput" class="btn btn-primary">Importar Planilha (.xlsx)</label>
-      <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" />
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+}
 
-      <select id="sheetSelect" disabled title="Selecionar aba">
-        <option value="">Aguardando arquivo...</option>
-      </select>
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+  background: var(--bg);
+  color: var(--text);
+}
 
-      <select id="yearFilter" disabled title="Filtrar por ano">
-        <option value="ALL">Todos os anos</option>
-      </select>
+body {
+  padding: 16px;
+  line-height: 1.4;
+}
 
-      <select id="monthFilter" disabled title="Filtrar por mês">
-        <option value="ALL">Todos os meses</option>
-      </select>
+main {
+  max-width: 100%;
+}
 
-      <button id="exportCsvBtn" class="btn btn-secondary" disabled>Exportar CSV</button>
-    </div>
-  </header>
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin-bottom: 14px;
+}
 
-  <main>
-    <section class="kpi-grid">
-      <article class="kpi-card">
-        <span class="kpi-label">Total de Abas</span>
-        <strong class="kpi-value" id="kpiSheets">0</strong>
-      </article>
-      <article class="kpi-card">
-        <span class="kpi-label">Registros Filtrados</span>
-        <strong class="kpi-value" id="kpiRows">0</strong>
-      </article>
-      <article class="kpi-card">
-        <span class="kpi-label">Valor Total (Filtro Atual)</span>
-        <strong class="kpi-value accent-green" id="kpiTotal">R$ 0,00</strong>
-      </article>
-      <article class="kpi-card">
-        <span class="kpi-label">Alertas / Divergências</span>
-        <strong class="kpi-value accent-amber" id="kpiAlerts">0</strong>
-      </article>
-    </section>
+.title-group {
+  min-width: 0;
+  flex: 1 1 260px;
+}
 
-    <section class="charts-grid">
-      <article class="panel">
-        <div class="chart-header">
-          <h2 id="chart1Title">Gráfico 1</h2>
-          <select id="chart1Mode" class="mini-select" title="Escolher visualização do Gráfico 1">
-            <option value="month_bar" selected>Mês — Colunas</option>
-            <option value="month_line">Mês — Linha</option>
-            <option value="supplier_bar">Top Fornecedores (Valor)</option>
-            <option value="category_doughnut">Distribuição — Rosca</option>
-            <option value="category_bar">Distribuição — Barras</option>
-          </select>
-        </div>
-        <div class="canvas-holder">
-          <canvas id="chart1"></canvas>
-        </div>
-      </article>
+.title-group h1 {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
 
-      <article class="panel">
-        <div class="chart-header">
-          <h2 id="chart2Title">Gráfico 2</h2>
-          <select id="chart2Mode" class="mini-select" title="Escolher visualização do Gráfico 2">
-            <option value="category_doughnut" selected>Distribuição — Rosca</option>
-            <option value="category_bar">Distribuição — Barras</option>
-            <option value="month_bar">Mês — Colunas</option>
-            <option value="month_line">Mês — Linha</option>
-            <option value="supplier_bar">Top Fornecedores (Valor)</option>
-          </select>
-        </div>
-        <div class="canvas-holder">
-          <canvas id="chart2"></canvas>
-        </div>
-      </article>
-    </section>
+.title-group p {
+  font-size: 0.84rem;
+  color: var(--muted);
+  margin-top: 3px;
+}
 
-    <section class="panel table-panel">
-      <div class="table-toolbar">
-        <h2>Registros da Aba Selecionada <small id="tableCountNote"></small></h2>
-        <div class="table-controls">
-          <label class="checkbox-label">
-            <input type="checkbox" id="onlyAlertsCheck" disabled />
-            Apenas linhas com divergência/alerta
-          </label>
-          <input type="text" id="searchInput" placeholder="Buscar fornecedor, código, NF, descrição..." disabled />
-        </div>
-      </div>
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 
-      <div class="table-wrapper" id="tableContainer">
-        <div class="empty-state">
-          Nenhuma planilha carregada. Clique em <strong>Importar Planilha (.xlsx)</strong> para começar.
-        </div>
-      </div>
-    </section>
-  </main>
+.sr-file-input {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+}
 
-  <!-- Modal para lançar nova divergência na linha selecionada -->
-  <div id="divModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="divModalTitle">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3 id="divModalTitle">Registrar Divergência</h3>
-        <button type="button" id="closeModalBtn" class="icon-btn" title="Fechar">&times;</button>
-      </div>
+.btn {
+  border: none;
+  border-radius: 8px;
+  padding: 9px 13px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, opacity 0.15s;
+}
 
-      <p id="divModalContext" class="modal-context"></p>
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 
-      <form id="divForm">
-        <label class="field-label" for="divTypeSelect">Tipo de Divergência</label>
-        <select id="divTypeSelect" class="field-input">
-          <option value="MARGEM DE PREÇO">MARGEM DE PREÇO</option>
-          <option value="PEDIDO DE COMPRA">PEDIDO DE COMPRA</option>
-          <option value="SEM PEDIDO DE COMPRA">SEM PEDIDO DE COMPRA</option>
-          <option value="AGUARDANDO PEDIDO ADICIONAL">AGUARDANDO PEDIDO ADICIONAL</option>
-          <option value="VALOR UNITÁRIO">VALOR UNITÁRIO</option>
-          <option value="QUANTIDADE DIVERGENTE">QUANTIDADE DIVERGENTE</option>
-          <option value="OUTRA">Outra (digitar manualmente)...</option>
-        </select>
+.btn-primary {
+  background: var(--primary);
+  color: #041e2e;
+}
 
-        <div id="customDivBox" class="hidden">
-          <label class="field-label" for="customDivInput">Digite o Tipo de Divergência</label>
-          <input type="text" id="customDivInput" class="field-input" placeholder="Ex.: NF EMITIDA ERRADA" />
-        </div>
+.btn-primary:hover {
+  background: var(--primary-hover);
+}
 
-        <label class="field-label" for="divObsInput">Observação (opcional)</label>
-        <input type="text" id="divObsInput" class="field-input" placeholder="Ex.: Aguardando retorno do compras..." />
+.btn-secondary {
+  background: var(--surface-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
 
-        <div class="modal-actions">
-          <button type="button" id="clearDivBtn" class="btn btn-secondary">Limpar Divergência</button>
-          <button type="submit" class="btn btn-primary">Salvar na Linha</button>
-        </div>
-      </form>
-    </div>
-  </div>
+.btn-secondary:hover:not(:disabled) {
+  border-color: var(--primary);
+}
 
-  <script src="app.js"></script>
-</body>
-</html>
+.btn-row-div {
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--primary);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-row-div:hover {
+  background: rgba(56, 189, 248, 0.25);
+}
+
+select,
+input[type="text"] {
+  background: var(--surface-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 0.85rem;
+  max-width: 100%;
+}
+
+.mini-select {
+  padding: 5px 8px;
+  font-size: 0.78rem;
+  border-radius: 6px;
+}
+
+select:focus,
+input[type="text"]:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.kpi-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+
+.kpi-label {
+  display: block;
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.kpi-value {
+  display: block;
+  font-size: 1.35rem;
+  font-weight: 700;
+  margin-top: 4px;
+  word-break: break-word;
+}
+
+.accent-green {
+  color: var(--green);
+}
+
+.accent-amber {
+  color: var(--amber);
+}
+
+.charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+
+.chart-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.chart-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.chart-header h2,
+.panel h2 {
+  font-size: 0.94rem;
+}
+
+.panel h2 small {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.8rem;
+}
+
+.canvas-holder {
+  position: relative;
+  width: 100%;
+  height: 240px;
+  max-height: 240px;
+}
+
+.canvas-holder canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.table-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.table-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.table-wrapper {
+  overflow: auto;
+  max-width: 100%;
+  max-height: 410px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+th,
+td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-alt);
+  z-index: 2;
+  font-weight: 600;
+}
+
+tr:hover td {
+  background: rgba(56, 189, 248, 0.06);
+}
+
+tr.row-alert td {
+  background: var(--red-bg);
+}
+
+.badge-alert {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+  margin-right: 6px;
+}
+
+.empty-state {
+  text-align: center;
+  padding: 32px 14px;
+  color: var(--muted);
+}
+
+/* Modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 50;
+}
+
+.modal-backdrop.hidden,
+.hidden {
+  display: none;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px;
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.modal-header h3 {
+  font-size: 1.02rem;
+}
+
+.icon-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.icon-btn:hover {
+  color: var(--text);
+}
+
+.modal-context {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-bottom: 12px;
+}
+
+.field-label {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-top: 10px;
+  margin-bottom: 4px;
+}
+
+.field-input {
+  width: 100%;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+@media (max-width: 600px) {
+  body {
+    padding: 10px;
+  }
+
+  .canvas-holder {
+    height: 210px;
+    max-height: 210px;
+  }
+}
