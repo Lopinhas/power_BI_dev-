@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Painel Automático de Recebimento</title>
+  <!-- Biblioteca para ler arquivos Excel (.xlsx, .xls, .csv) no navegador -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <!-- Biblioteca para gráficos -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-2: #0b1220;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #22c55e;
+      --border: #334155;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 18px 22px;
+      border-radius: 12px;
+      margin-bottom: 20px;
+    }
+
+    header h1 {
+      font-size: 1.25rem;
+      font-weight: 700;
+    }
+
+    header p {
+      color: var(--muted);
+      font-size: 0.88rem;
+      margin-top: 4px;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .btn-import {
+      background: var(--accent);
+      color: #062033;
+      font-weight: 700;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.92rem;
+      transition: opacity 0.15s;
+    }
+
+    .btn-import:hover {
+      opacity: 0.9;
+    }
+
+    #fileInput {
+      display: none;
+    }
+
+    select, input[type="text"] {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 9px 12px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+    }
+
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    .card .label {
+      color: var(--muted);
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .card .value {
+      font-size: 1.45rem;
+      font-weight: 700;
+      margin-top: 6px;
+      color: var(--accent-2);
+    }
+
+    .charts {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    .chart-box {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      min-height: 300px;
+    }
+
+    .chart-box h2 {
+      font-size: 1rem;
+      margin-bottom: 12px;
+    }
+
+    .table-box {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    .table-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      max-height: 440px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+    }
+
+    th, td {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      white-space: nowrap;
+    }
+
+    th {
+      position: sticky;
+      top: 0;
+      background: var(--panel-2);
+      z-index: 1;
+    }
+
+    tr:hover td {
+      background: rgba(56, 189, 248, 0.07);
+    }
+
+    .empty-state {
+      text-align: center;
+      color: var(--muted);
+      padding: 36px 16px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Controle de Recebimento — Painel Automático</h1>
+      <p id="statusText">Importe uma planilha (.xlsx ou .csv) para carregar todas as abas automaticamente.</p>
+    </div>
+    <div class="actions">
+      <label for="fileInput" class="btn-import">Importar Planilha</label>
+      <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" />
+      <select id="sheetSelect" disabled>
+        <option value="">Aguardando planilha...</option>
+      </select>
+    </div>
+  </header>
+
+  <section class="kpis">
+    <div class="card">
+      <div class="label">Abas na Planilha</div>
+      <div class="value" id="kpiSheets">0</div>
+    </div>
+    <div class="card">
+      <div class="label">Linhas na Aba Atual</div>
+      <div class="value" id="kpiRows">0</div>
+    </div>
+    <div class="card">
+      <div class="label">Soma de Valores Totais</div>
+      <div class="value" id="kpiTotal">R$ 0,00</div>
+    </div>
+  </section>
+
+  <section class="charts">
+    <div class="chart-box">
+      <h2 id="chart1Title">Top Fornecedores / Categorias por Valor</h2>
+      <canvas id="chart1"></canvas>
+    </div>
+    <div class="chart-box">
+      <h2 id="chart2Title">Distribuição de Ocorrências</h2>
+      <canvas id="chart2"></canvas>
+    </div>
+  </section>
+
+  <section class="table-box">
+    <div class="table-header">
+      <h2>Prévia dos Dados (até 200 linhas exibidas)</h2>
+      <input type="text" id="searchInput" placeholder="Buscar na aba atual..." disabled />
+    </div>
+    <div class="table-wrap" id="tableContainer">
+      <div class="empty-state">Nenhuma planilha importada ainda. Clique em <strong>Importar Planilha</strong>.</div>
+    </div>
+  </section>
+
+  <script>
+    const state = {
+      workbookData: {}, // { nomeAba: [ { col: val } ] }
+      currentSheet: null,
+      chart1: null,
+      chart2: null
+    };
+
+    const fileInput = document.getElementById("fileInput");
+    const sheetSelect = document.getElementById("sheetSelect");
+    const searchInput = document.getElementById("searchInput");
+    const statusText = document.getElementById("statusText");
+
+    fileInput.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        const data = new Uint8Array(evt.target.result);
+        const wb = XLSX.read(data, { type: "array" });
+
+        state.workbookData = {};
+        wb.SheetNames.forEach((name) => {
+          const ws = wb.Sheets[name];
+          state.workbookData[name] = XLSX.utils.sheet_to_json(ws, { defval: "" });
+        });
+
+        sheetSelect.innerHTML = "";
+        wb.SheetNames.forEach((name) => {
+          const opt = document.createElement("option");
+          opt.value = name;
+          opt.textContent = `${name} (${state.workbookData[name].length} linhas)`;
+          sheetSelect.appendChild(opt);
+        });
+
+        sheetSelect.disabled = false;
+        searchInput.disabled = false;
+        document.getElementById("kpiSheets").textContent = wb.SheetNames.length;
+        statusText.textContent = `Arquivo carregado: ${file.name}`;
+
+        // Prioriza a aba 'EBF' se existir, senão pega a primeira
+        const defaultSheet = wb.SheetNames.includes("EBF") ? "EBF" : wb.SheetNames[0];
+        sheetSelect.value = defaultSheet;
+        renderSheet(defaultSheet);
+      };
+      reader.readAsArrayBuffer(file);
+    });
+
+    sheetSelect.addEventListener("change", (e) => {
+      renderSheet(e.target.value);
+    });
+
+    searchInput.addEventListener("input", () => {
+      renderSheet(state.currentSheet);
+    });
+
+    function parseNumber(val) {
+      if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+      if (!val) return 0;
+      const cleaned = String(val).replace(/[^\d,.-]/g, "").replace(",", ".");
+      const num = parseFloat(cleaned);
+      return Number.isFinite(num) ? num : 0;
+    }
+
+    function findColumn(rows, candidates) {
+      if (!rows.length) return null;
+      const cols = Object.keys(rows[0]);
+      for (const cand of candidates) {
+        const found = cols.find((c) => c.trim().toUpperCase() === cand.toUpperCase());
+        if (found) return found;
+      }
+      return null;
+    }
+
+    function formatBRL(num) {
+      return num.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+    }
+
+    function renderSheet(sheetName) {
+      if (!sheetName || !state.workbookData[sheetName]) return;
+      state.currentSheet = sheetName;
+
+      const rawRows = state.workbookData[sheetName];
+      const query = searchInput.value.trim().toLowerCase();
+
+      const filteredRows = query
+        ? rawRows.filter((row) =>
+            Object.values(row).some((v) => String(v).toLowerCase().includes(query))
+          )
+        : rawRows;
+
+      document.getElementById("kpiRows").textContent = filteredRows.length;
+
+      const totalCol = findColumn(filteredRows, ["Vlr_Total", "VLR_TOTAL", "VL C/ IPI", "Valor Total"]);
+      const sumTotal = totalCol
+        ? filteredRows.reduce((acc, r) => acc + parseNumber(r[totalCol]), 0)
+        : 0;
+      document.getElementById("kpiTotal").textContent = formatBRL(sumTotal);
+
+      renderCharts(filteredRows, totalCol);
+      renderTable(filteredRows.slice(0, 200));
+    }
+
+    function renderCharts(rows, totalCol) {
+      const catCol = findColumn(rows, ["Fornecedor", "FORNECEDOR", "TIPO DE DIVERGÊNCIA", "SETOR"]);
+      const groupCol = findColumn(rows, ["TIPO DE DIVERGÊNCIA", "Conferido Por", "Status", "UN_Medida"]);
+
+      const agg1 = {};
+      const agg2 = {};
+
+      rows.forEach((r) => {
+        if (catCol) {
+          const k1 = String(r[catCol] || "Sem informação").trim().toUpperCase();
+          agg1[k1] = (agg1[k1] || 0) + (totalCol ? parseNumber(r[totalCol]) : 1);
+        }
+        if (groupCol) {
+          const k2 = String(r[groupCol] || "Sem informação").trim().toUpperCase();
+          agg2[k2] = (agg2[k2] || 0) + 1;
+        }
+      });
+
+      const top1 = Object.entries(agg1).sort((a, b) => b[1] - a[1]).slice(0, 7);
+      const top2 = Object.entries(agg2).sort((a, b) => b[1] - a[1]).slice(0, 7);
+
+      if (state.chart1) state.chart1.destroy();
+      if (state.chart2) state.chart2.destroy();
+
+      state.chart1 = new Chart(document.getElementById("chart1"), {
+        type: "bar",
+        data: {
+          labels: top1.map((x) => x[0]),
+          datasets: [{
+            label: totalCol ? `Soma (${totalCol})` : "Registros",
+            data: top1.map((x) => x[1]),
+            backgroundColor: "#38bdf8"
+          }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+
+      state.chart2 = new Chart(document.getElementById("chart2"), {
+        type: "doughnut",
+        data: {
+          labels: top2.map((x) => x[0]),
+          datasets: [{
+            data: top2.map((x) => x[1])
+          }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+    }
+
+    function renderTable(rows) {
+      const container = document.getElementById("tableContainer");
+      if (!rows.length) {
+        container.innerHTML = `<div class="empty-state">Nenhum registro encontrado para o filtro atual.</div>`;
+        return;
+      }
+
+      const headers = Object.keys(rows[0]);
+      let html = "<table><thead><tr>";
+      headers.forEach((h) => {
+        html += `<th>${escapeHtml(h)}</th>`;
+      });
+      html += "</tr></thead><tbody>";
+
+      rows.forEach((row) => {
+        html += "<tr>";
+        headers.forEach((h) => {
+          html += `<td>${escapeHtml(row[h])}</td>`;
+        });
+        html += "</tr>";
+      });
+
+      html += "</tbody></table>";
+      container.innerHTML = html;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+  </script>
+</body>
+</html>
