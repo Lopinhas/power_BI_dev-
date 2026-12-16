@@ -26,3 +26,5 @@ table{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap}th,t
 @media(max-width:520px){.storage-strip{align-items:flex-start;flex-wrap:wrap}.storage-note{width:100%;margin-left:17px}.actions{width:100%}.actions .button{flex:1}.kpi{padding:13px}.kpi strong{font-size:22px}.brand h1{font-size:17px}}
 
 .single-chart{grid-template-columns:minmax(0,1fr)}.chart-legend{font-size:12px;color:#9aabc2}.chart-footnote{margin:8px 0 0;color:#9aabc2;font-size:11px}
+
+.chart-empty{height:100%;min-height:180px;display:grid;place-items:center;line-height:1.5;padding:24px;text-align:center}
