@@ -46,8 +46,20 @@
     <article class="card kpi warning"><span>Alertas</span><strong id="kpiAlerts">0</strong><small>Automáticos e manuais</small></article>
   </section>
 
-  <section class="charts single-chart">
-    <article class="card chart-card"><div class="card-title"><div><h2>Evolução mensal das divergências</h2><p>Comparação percentual com o mês imediatamente anterior (mês anterior = 100%)</p></div><span class="chart-legend">150% = aumento de 50% · 75% = redução de 25%</span></div><div class="chart-area"><canvas id="chart1"></canvas></div><p class="chart-footnote">O primeiro mês exibido é a referência (100%). O gráfico conta registros com pelo menos uma divergência automática ou manual.</p></article>
+  <section class="sheet-analytics">
+    <div class="analytics-heading">
+      <div><h2>Análise de divergências por aba</h2><p>Cada aba importada recebe seu próprio gráfico. As porcentagens mostram a participação de cada tipo no total de divergências daquele mês.</p></div>
+      <label class="style-picker">Estilo dos gráficos
+        <select id="globalChartStyle">
+          <option value="line">Linha</option>
+          <option value="bar">Colunas empilhadas</option>
+          <option value="area">Área empilhada</option>
+        </select>
+      </label>
+    </div>
+    <div id="sheetCharts" class="sheet-charts">
+      <div class="card empty">Importe uma planilha para visualizar a análise individual de cada aba.</div>
+    </div>
   </section>
 
   <section class="card table-card">
