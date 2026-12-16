@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#0b1220">
-  <title>Controle de Recebimento | BI</title>
+  <title>Controle de Recebimento | BI Suite</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -18,9 +18,18 @@
       <label class="button primary file-button" for="fileInput">＋ Importar planilha</label>
       <input id="fileInput" type="file" accept=".xlsx,.xls,.xlsm,.csv">
       <button id="exportBtn" class="button" disabled>Exportar CSV</button>
-      <button id="resetBtn" class="button" disabled>Limpar dados</button>
+      <button id="backupBtn" class="button" disabled>Backup JSON</button>
+      <label class="button" for="restoreInput">Restaurar backup</label>
+      <input id="restoreInput" type="file" accept=".json">
+      <button id="resetBtn" class="button danger" disabled>Limpar dados</button>
     </div>
   </header>
+
+  <section class="storage-strip card">
+    <span class="storage-dot"></span>
+    <span id="storageText">Armazenamento local preparado</span>
+    <span class="storage-note">Os dados ficam salvos neste navegador e neste dispositivo.</span>
+  </section>
 
   <section class="filters card">
     <label>Aba<select id="sheetSelect" disabled><option value="">Nenhuma</option></select></label>
