@@ -1,4 +1,3 @@
-
 "use strict";
 (() => {
   const $ = id => document.getElementById(id);
@@ -123,8 +122,38 @@
     $("kpiRows").textContent=rows.length.toLocaleString("pt-BR");$("kpiTotal").textContent=money(sum);
     $("kpiAlerts").textContent=rows.filter(r=>!!alertText(r)).length.toLocaleString("pt-BR");
     $("tableNote").textContent=`${rows.length.toLocaleString("pt-BR")} registros${rows.length>500?" — exibindo os primeiros 500":""}`;
-    drawChart("one",$("chart1"),$("chart1Mode").value,rows,totalKey);drawChart("two",$("chart2"),$("chart2Mode").value,rows,totalKey);drawTable(rows);
+    const chartRows=all.filter(r=>year==="ALL"||r._year===year);
+    drawMonthlyDivergenceChart($("chart1"),chartRows);drawTable(rows);
   }
+
+  function drawMonthlyDivergenceChart(canvas,rows){
+    if(!window.Chart||!canvas)return;
+    if(state.charts.one)state.charts.one.destroy();
+    const byMonth={};
+    rows.forEach(r=>{
+      const month=r._ym||"SEM_DATA";
+      if(!byMonth[month])byMonth[month]={total:0,divergences:0};
+      byMonth[month].total++;
+      if(alertText(r))byMonth[month].divergences++;
+    });
+    const months=Object.keys(byMonth).sort();
+    let previous=null;
+    const values=months.map((month,index)=>{
+      const count=byMonth[month].divergences;
+      let pct;
+      if(index===0)pct=100;
+      else if(previous===0)pct=count===0?100:null;
+      else pct=(count/previous)*100;
+      previous=count;
+      return {x:monthLabel(month),y:pct,count,previous:index?byMonth[months[index-1]].divergences:null};
+    });
+    state.charts.one=new Chart(canvas,{
+      type:"line",
+      data:{labels:values.map(v=>v.x),datasets:[{label:"Divergências em relação ao mês anterior",data:values.map(v=>v.y),borderColor:"#38bdf8",backgroundColor:"#38bdf8",pointBackgroundColor:"#34d399",pointBorderColor:"#dff6ff",pointRadius:5,pointHoverRadius:7,borderWidth:3,tension:.25,spanGaps:false,fill:false}]},
+      options:{responsive:true,maintainAspectRatio:false,interaction:{mode:"index",intersect:false},plugins:{legend:{display:false},tooltip:{callbacks:{label:ctx=>{const item=values[ctx.dataIndex];if(item.y===null)return `Sem base de comparação (mês anterior teve 0 divergências; este mês teve ${item.count})`;return `${item.y.toLocaleString("pt-BR",{maximumFractionDigits:1})}% do mês anterior • ${item.count} divergências (anterior: ${item.previous===null?"referência":item.previous})`;}}}},scales:{x:{ticks:{color:"#a9bad0"},grid:{color:"#26364d"}},y:{beginAtZero:true,suggestedMax:150,ticks:{color:"#a9bad0",callback:value=>`${value}%`},grid:{color:"#26364d"},title:{display:true,text:"Índice em relação ao mês anterior",color:"#a9bad0"}}}}
+    });
+  }
+
   function aggregate(rows,mode,totalKey){
     const map={};rows.forEach(r=>{
       let key;
@@ -192,7 +221,7 @@
   });
   $("sheetSelect").addEventListener("change",()=>{state.current=$("sheetSelect").value;fillDates();render();});
   $("yearFilter").addEventListener("change",()=>{fillMonths();render();});
-  ["monthFilter","searchInput","alertsOnly","chart1Mode","chart2Mode"].forEach(id=>$(id).addEventListener(id==="searchInput"?"input":"change",render));
+  ["monthFilter","searchInput","alertsOnly"].forEach(id=>$(id).addEventListener(id==="searchInput"?"input":"change",render));
   $("exportBtn").addEventListener("click",exportCsv);$("backupBtn").addEventListener("click",backup);
   $("resetBtn").addEventListener("click",()=>{
     if(!confirm("Isso removerá os dados carregados deste navegador. Faça um backup antes. Continuar?"))return;
