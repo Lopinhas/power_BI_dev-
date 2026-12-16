@@ -2,7 +2,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const STORAGE_KEY = "controleRecebimentoBI.v2";
-  const state = { sheets:{}, current:"", rows:[], filtered:[], editing:null, charts:{one:null,two:null}, fileName:"" };
+  const state = { sheets:{}, current:"", rows:[], filtered:[], editing:null, charts:{}, fileName:"" };
   const money = n => Number(n||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
   const norm = v => String(v??"").trim().replace(/\s+/g," ").toUpperCase();
   const esc = v => String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -122,35 +122,121 @@
     $("kpiRows").textContent=rows.length.toLocaleString("pt-BR");$("kpiTotal").textContent=money(sum);
     $("kpiAlerts").textContent=rows.filter(r=>!!alertText(r)).length.toLocaleString("pt-BR");
     $("tableNote").textContent=`${rows.length.toLocaleString("pt-BR")} registros${rows.length>500?" — exibindo os primeiros 500":""}`;
-    const chartRows=all.filter(r=>year==="ALL"||r._year===year);
-    drawMonthlyDivergenceChart($("chart1"),chartRows);drawTable(rows);
+    renderSheetCharts();
+    drawTable(rows);
   }
 
-  function drawMonthlyDivergenceChart(canvas,rows){
+  const CHART_COLORS=["#38bdf8","#34d399","#fbbf24","#a78bfa","#fb7185","#2dd4bf","#f97316","#818cf8","#e879f9","#94a3b8"];
+  function divergenceTypes(row){
+    const found=[];
+    const add=value=>{
+      const label=String(value??"").trim();
+      if(!label)return;
+      label.split(/\s*\|\s*/).forEach(part=>{
+        const clean=part.replace(/\s*\([^)]*\)\s*/g,"").trim();
+        if(clean&&!found.some(x=>norm(x)===norm(clean)))found.push(clean);
+      });
+    };
+    if(row._manualDiv)add(row._manualDiv);
+    if(row._autoAlerts)add(row._autoAlerts);
+    if(!found.length){
+      const keys=Object.keys(row).filter(k=>/TIPO.*DIVERG|DIVERG.NCIA|MOTIVO.*DIVERG|TIPO.*OCORR/i.test(k));
+      keys.forEach(k=>add(row[k]));
+    }
+    return found;
+  }
+  function buildSheetChartData(rows){
+    const monthMap={};
+    rows.forEach(row=>{
+      const month=row._ym||"SEM_DATA";
+      if(!monthMap[month])monthMap[month]={};
+      divergenceTypes(row).forEach(type=>{
+        const key=norm(type);
+        if(!monthMap[month][key])monthMap[month][key]={label:type,count:0};
+        monthMap[month][key].count++;
+      });
+    });
+    const months=Object.keys(monthMap).sort();
+    const types=[...new Set(months.flatMap(m=>Object.keys(monthMap[m])))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
+    const totals=months.map(m=>Object.values(monthMap[m]).reduce((sum,item)=>sum+item.count,0));
+    const datasets=types.map((type,index)=>({
+      label:months.map(m=>monthMap[m][type]?.label).find(Boolean)||type,
+      data:months.map((m,i)=>{
+        const count=monthMap[m][type]?.count||0;
+        const total=totals[i];
+        return {x:monthLabel(m),y:total?(count/total)*100:0,count,total,month:m};
+      }),
+      countData:months.map(m=>monthMap[m][type]?.count||0),
+      backgroundColor:CHART_COLORS[index%CHART_COLORS.length],
+      borderColor:CHART_COLORS[index%CHART_COLORS.length],
+      borderWidth:2,
+      pointRadius:3,
+      pointHoverRadius:6,
+      tension:.3,
+      fill:false,
+      stack:"divergencias"
+    }));
+    return {months,types,datasets,totals};
+  }
+  function drawSheetChart(canvas,rows,style){
     if(!window.Chart||!canvas)return;
-    if(state.charts.one)state.charts.one.destroy();
-    const byMonth={};
-    rows.forEach(r=>{
-      const month=r._ym||"SEM_DATA";
-      if(!byMonth[month])byMonth[month]={total:0,divergences:0};
-      byMonth[month].total++;
-      if(alertText(r))byMonth[month].divergences++;
+    const data=buildSheetChartData(rows);
+    const old=state.charts[canvas.id];if(old)old.destroy();
+    const chartType=style==="bar"?"bar":"line";
+    const stacked=style==="bar"||style==="area";
+    const datasets=data.datasets.map(ds=>({...ds,fill:style==="area"?"origin":false,stack:stacked?"divergencias":undefined}));
+    state.charts[canvas.id]=new Chart(canvas,{
+      type:chartType,
+      data:{labels:data.months.map(monthLabel),datasets},
+      options:{
+        responsive:true,maintainAspectRatio:false,
+        interaction:{mode:"index",intersect:false},
+        plugins:{
+          legend:{display:true,position:"bottom",labels:{color:"#d8e6f7",usePointStyle:true,pointStyle:"circle",padding:16,boxWidth:8}},
+          tooltip:{callbacks:{
+            label:ctx=>{
+              const point=ctx.dataset.data[ctx.dataIndex]||{};
+              return `${ctx.dataset.label}: ${Number(point.y||0).toLocaleString("pt-BR",{maximumFractionDigits:1})}% (${point.count||0} de ${point.total||0} divergências)`;
+            },
+            footer:items=>{
+              const point=items[0]?.raw;
+              return point?`Total no mês: ${point.total} ocorrências`:"";
+            }
+          }}
+        },
+        scales:{
+          x:{stacked:stacked,ticks:{color:"#a9bad0"},grid:{color:"#26364d"}},
+          y:{stacked:stacked,beginAtZero:true,max:stacked?100:undefined,ticks:{color:"#a9bad0",callback:v=>`${v}%`},grid:{color:"#26364d"},title:{display:true,text:"Participação no total de divergências do mês",color:"#a9bad0"}}
+        }
+      }
     });
-    const months=Object.keys(byMonth).sort();
-    let previous=null;
-    const values=months.map((month,index)=>{
-      const count=byMonth[month].divergences;
-      let pct;
-      if(index===0)pct=100;
-      else if(previous===0)pct=count===0?100:null;
-      else pct=(count/previous)*100;
-      previous=count;
-      return {x:monthLabel(month),y:pct,count,previous:index?byMonth[months[index-1]].divergences:null};
-    });
-    state.charts.one=new Chart(canvas,{
-      type:"line",
-      data:{labels:values.map(v=>v.x),datasets:[{label:"Divergências em relação ao mês anterior",data:values.map(v=>v.y),borderColor:"#38bdf8",backgroundColor:"#38bdf8",pointBackgroundColor:"#34d399",pointBorderColor:"#dff6ff",pointRadius:5,pointHoverRadius:7,borderWidth:3,tension:.25,spanGaps:false,fill:false}]},
-      options:{responsive:true,maintainAspectRatio:false,interaction:{mode:"index",intersect:false},plugins:{legend:{display:false},tooltip:{callbacks:{label:ctx=>{const item=values[ctx.dataIndex];if(item.y===null)return `Sem base de comparação (mês anterior teve 0 divergências; este mês teve ${item.count})`;return `${item.y.toLocaleString("pt-BR",{maximumFractionDigits:1})}% do mês anterior • ${item.count} divergências (anterior: ${item.previous===null?"referência":item.previous})`;}}}},scales:{x:{ticks:{color:"#a9bad0"},grid:{color:"#26364d"}},y:{beginAtZero:true,suggestedMax:150,ticks:{color:"#a9bad0",callback:value=>`${value}%`},grid:{color:"#26364d"},title:{display:true,text:"Índice em relação ao mês anterior",color:"#a9bad0"}}}}
+  }
+  function renderSheetCharts(){
+    const host=$("sheetCharts");if(!host)return;
+    const names=Object.keys(state.sheets);
+    if(!names.length){
+      Object.values(state.charts).forEach(chart=>chart?.destroy());state.charts={};
+      host.innerHTML='<div class="card empty">Importe uma planilha para visualizar a análise individual de cada aba.</div>';
+      return;
+    }
+    Object.values(state.charts).forEach(chart=>chart?.destroy());
+    state.charts={};
+    const style=$("globalChartStyle")?.value||"line";
+    host.innerHTML=names.map((name,index)=>{
+      const rows=state.sheets[name]||[];
+      const id=`sheetChart_${index}`;
+      const total=rows.reduce((sum,row)=>sum+divergenceTypes(row).length,0);
+      return `<article class="card chart-card sheet-chart-card">
+        <div class="card-title"><div><span class="sheet-chip">ABA ${index+1}</span><h3>${esc(name)}</h3><p>${rows.length.toLocaleString("pt-BR")} registros · ${total.toLocaleString("pt-BR")} ocorrências de divergência identificadas</p></div>
+        <span class="chart-summary">${total?`${new Set(rows.flatMap(divergenceTypes).map(norm)).size} tipos identificados`:"Sem divergências identificadas"}</span></div>
+        <div class="chart-area"><canvas id="${id}"></canvas></div>
+        <p class="chart-footnote">Cada mês soma 100% quando há divergências. A porcentagem representa a participação daquele tipo entre todas as ocorrências do mês.</p>
+      </article>`;
+    }).join("");
+    names.forEach((name,index)=>{
+      const canvas=$(`sheetChart_${index}`);
+      const rows=state.sheets[name]||[];
+      drawSheetChart(canvas,rows,style);
     });
   }
 
@@ -222,11 +308,12 @@
   $("sheetSelect").addEventListener("change",()=>{state.current=$("sheetSelect").value;fillDates();render();});
   $("yearFilter").addEventListener("change",()=>{fillMonths();render();});
   ["monthFilter","searchInput","alertsOnly"].forEach(id=>$(id).addEventListener(id==="searchInput"?"input":"change",render));
+  $("globalChartStyle").addEventListener("change",renderSheetCharts);
   $("exportBtn").addEventListener("click",exportCsv);$("backupBtn").addEventListener("click",backup);
   $("resetBtn").addEventListener("click",()=>{
     if(!confirm("Isso removerá os dados carregados deste navegador. Faça um backup antes. Continuar?"))return;
     state.sheets={};state.current="";state.rows=[];state.filtered=[];state.fileName="";
-    Object.values(state.charts).forEach(c=>c?.destroy());state.charts={one:null,two:null};
+    Object.values(state.charts).forEach(c=>c?.destroy());state.charts={};
     localStorage.removeItem(STORAGE_KEY);
     ["sheetSelect","yearFilter","monthFilter","searchInput","alertsOnly","exportBtn","resetBtn","backupBtn"].forEach(id=>$(id).disabled=true);
     $("sheetSelect").innerHTML='<option value="">Nenhuma</option>';$("yearFilter").innerHTML='<option value="ALL">Todos</option>';$("monthFilter").innerHTML='<option value="ALL">Todos</option>';
