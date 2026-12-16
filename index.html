@@ -46,9 +46,8 @@
     <article class="card kpi warning"><span>Alertas</span><strong id="kpiAlerts">0</strong><small>Automáticos e manuais</small></article>
   </section>
 
-  <section class="charts">
-    <article class="card chart-card"><div class="card-title"><div><h2>Análise mensal</h2><p>Valor ou quantidade por mês</p></div><select id="chart1Mode"><option value="month">Por mês</option><option value="supplier">Fornecedores</option><option value="category">Categorias/status</option></select></div><div class="chart-area"><canvas id="chart1"></canvas></div></article>
-    <article class="card chart-card"><div class="card-title"><div><h2>Distribuição operacional</h2><p>Classificação dos registros</p></div><select id="chart2Mode"><option value="category">Categorias/status</option><option value="supplier">Fornecedores</option><option value="month">Por mês</option></select></div><div class="chart-area"><canvas id="chart2"></canvas></div></article>
+  <section class="charts single-chart">
+    <article class="card chart-card"><div class="card-title"><div><h2>Evolução mensal das divergências</h2><p>Comparação percentual com o mês imediatamente anterior (mês anterior = 100%)</p></div><span class="chart-legend">150% = aumento de 50% · 75% = redução de 25%</span></div><div class="chart-area"><canvas id="chart1"></canvas></div><p class="chart-footnote">O primeiro mês exibido é a referência (100%). O gráfico conta registros com pelo menos uma divergência automática ou manual.</p></article>
   </section>
 
   <section class="card table-card">
